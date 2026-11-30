@@ -1,8 +1,32 @@
-# Database design — provisional
-All identifiers UUID unless otherwise justified; timestamps UTC. Foreign keys and indexes enforced by migrations.
+# Database design
+
+## Implemented in Phase 1.3.1
+
+The first revision creates `users`. PostgreSQL uses these columns and constraints.
+
+| Column | Type | Nullability and default |
+|---|---|---|
+| `id` | UUID | Required primary key. SQLAlchemy generates UUID4 on insert. |
+| `google_sub` | varchar(255) | Required and unique, with a nonblank check. |
+| `email` | varchar(320) | Required, with a nonblank check. |
+| `email_verified` | boolean | Required, database default `false`. |
+| `display_name` | varchar(255) | Nullable. |
+| `avatar_url` | text | Nullable. |
+| `is_active` | boolean | Required, database default `true`. |
+| `created_at` | timestamptz | Required, database default `now()`. |
+| `updated_at` | timestamptz | Required, database default `now()`. SQLAlchemy uses `statement_timestamp()` on updates it emits. |
+
+The Google-only identity boundary replaces the provisional `(issuer, subject)` pair with `google_sub`. The later login flow must verify the Google issuer and all required claims before calling the repository. Email may change and can repeat across users. Account resolution and linking use the verified subject. The primary and unique constraints supply their own indexes.
+
+PostgreSQL stores timestamp instants and returns them with the session's time-zone offset. Direct SQL updates must set `updated_at` explicitly. A profile update that produces no SQL UPDATE keeps the timestamp. The initial migration installs no timestamp trigger.
+
+`UserRepository` flushes changes within a caller-owned transaction; lookup and update return `None` for a missing user. PostgreSQL enforces `uq_users_google_sub`. For future provisioning, catch SQLSTATE `23505` for that specific constraint, roll back the failed transaction (or a savepoint), and re-read by the same verified subject in a usable transaction. A prior lookup alone cannot arbitrate a race.
+
+## Provisional later tables
+
+All identifiers are UUID unless otherwise justified. Use timezone-aware timestamps and enforce constraints through migrations.
 | Table | Key fields |
 |---|---|
-| users | id, issuer, subject, email, created_at; unique issuer+subject |
 | sessions | id, user_id, token_hash, expires_at, revoked_at |
 | oauth_connections | id, user_id, provider, provider_subject, encrypted_token_data, scopes, status, expires_at |
 | conversations | id, user_id, title, created_at |

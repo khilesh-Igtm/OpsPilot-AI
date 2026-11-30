@@ -4,6 +4,12 @@
 
 FastAPI `GET /health` returns HTTP 200 and `{"status":"ok"}` when the API process is responding. It makes no database or provider checks. The browser calls Next.js `GET /api/health` on the web origin. The route verifies the upstream liveness response and returns HTTP 503 with `{"status":"unavailable"}` on a timeout, connection failure, unsuccessful status, or invalid response. The proxy response is non-cacheable.
 
+## Phase 1.3.1
+
+FastAPI `GET /ready` performs a bounded PostgreSQL `SELECT 1`. It returns HTTP 200 with `{"status":"ok"}` on success, HTTP 503 with `{"status":"timeout"}` when the probe deadline expires, and HTTP 503 with `{"status":"unavailable"}` when PostgreSQL is unconfigured or unreachable. A successful probe establishes connectivity only. Use Alembic to check the current schema revision and drift.
+
+Next.js `GET /api/ready` validates the upstream response and also reports proxy deadline expiry as a timeout. Both direct probes and both same-origin proxies send `Cache-Control: no-store`. The users repository has no public routes.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

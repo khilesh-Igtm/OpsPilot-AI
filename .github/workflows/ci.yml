@@ -10,7 +10,7 @@ permissions:
 jobs:
   api:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/api
@@ -26,6 +26,16 @@ jobs:
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy
       - run: uv run --locked pytest
+      - name: Start disposable PostgreSQL
+        working-directory: .
+        run: docker compose -f compose.test.yaml -p opspilot-ci-test up --wait --wait-timeout 90 db-test
+      - name: Run PostgreSQL integration tests and migration checks
+        working-directory: .
+        run: docker compose -f compose.test.yaml -p opspilot-ci-test run --no-deps --build --rm integration
+      - name: Stop disposable PostgreSQL
+        if: always()
+        working-directory: .
+        run: docker compose -f compose.test.yaml -p opspilot-ci-test down
 
   web:
     runs-on: ubuntu-latest
@@ -59,11 +69,36 @@ jobs:
           npm --prefix apps/web run start -- --hostname 127.0.0.1 &
           web_pid=$!
           trap 'kill "$web_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ >/dev/null
-          test "$(curl --silent --show-error --write-out '%{http_code}' http://127.0.0.1:3000/api/health)" = '{"status":"unavailable"}503'
-          docker compose --env-file .env.example up --build --wait --wait-timeout 90 api
-          test "$(curl --fail --silent --show-error http://127.0.0.1:8000/health)" = '{"status":"ok"}'
-          test "$(curl --fail --silent --show-error http://127.0.0.1:3000/api/health)" = '{"status":"ok"}'
+          curl --fail --silent --show-error --max-time 6 --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ >/dev/null
+          probe() { curl --silent --show-error --max-time 6 --write-out '%{http_code}' "$1"; }
+          compose() { docker compose --env-file .env.example "$@"; }
+          test "$(probe http://127.0.0.1:3000/api/health)" = '{"status":"unavailable"}503'
+          test "$(probe http://127.0.0.1:3000/api/ready)" = '{"status":"unavailable"}503'
+
+          compose up --build --wait --wait-timeout 90 api
+          test "$(probe http://127.0.0.1:8000/health)" = '{"status":"ok"}200'
+          test "$(probe http://127.0.0.1:3000/api/health)" = '{"status":"ok"}200'
+          test "$(probe http://127.0.0.1:8000/ready)" = '{"status":"ok"}200'
+          test "$(probe http://127.0.0.1:3000/api/ready)" = '{"status":"ok"}200'
+          compose exec -T api .venv/bin/alembic upgrade head
+          compose exec -T api .venv/bin/alembic check
+          api_id="$(compose ps -q api)"
+          api_restarts="$(docker inspect --format '{{.RestartCount}}' "$api_id")"
+
+          compose stop db
+          test "$(probe http://127.0.0.1:8000/health)" = '{"status":"ok"}200'
+          test "$(probe http://127.0.0.1:3000/api/health)" = '{"status":"ok"}200'
+          for url in http://127.0.0.1:8000/ready http://127.0.0.1:3000/api/ready; do
+            case "$(probe "$url")" in
+              '{"status":"unavailable"}503'|'{"status":"timeout"}503') ;;
+              *) echo "Expected database outage at $url"; exit 1 ;;
+            esac
+          done
+          compose up --wait --wait-timeout 90 db
+          test "$(probe http://127.0.0.1:8000/ready)" = '{"status":"ok"}200'
+          test "$(probe http://127.0.0.1:3000/api/ready)" = '{"status":"ok"}200'
+          test "$(compose ps -q api)" = "$api_id"
+          test "$(docker inspect --format '{{.RestartCount}}' "$api_id")" = "$api_restarts"
       - name: Print Compose diagnostics on failure
         if: failure()
         working-directory: .

@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.2 provides a system status page, a FastAPI liveness endpoint, and a local PostgreSQL service.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.1 adds the PostgreSQL users schema, an async data layer, and independent API and database checks on the status page.
 
 ## Prerequisites
 
@@ -15,19 +15,23 @@ OpsPilot AI is a planned voice-powered operations assistant for individual accou
 From the repository root, create the local Compose environment and start the API and PostgreSQL.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose config --quiet
 docker compose up --build --wait --wait-timeout 90
 docker compose ps
 docker compose exec -T db pg_isready -h 127.0.0.1 -U opspilot -d opspilot
+docker compose exec -T api .venv/bin/alembic upgrade head
 Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/ready
 ```
+
+If you already have a Phase 1.2 root `.env`, add the database URL and relevant pool settings from `.env.example`. Match the database name, role, and password to the existing PostgreSQL volume. Avoid printing the resolved Compose environment or the connection URL.
 
 In a second PowerShell terminal, run the web app on the host.
 
 ```powershell
 Set-Location apps/web
-Copy-Item .env.example .env.local
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 npm.cmd ci
 npm.cmd run dev -- --hostname 127.0.0.1
 ```
@@ -36,19 +40,20 @@ Open the [status page](http://127.0.0.1:3000/) or call the same-origin route fro
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:3000/api/health
+Invoke-RestMethod http://127.0.0.1:3000/api/ready
 ```
 
-Both HTTP endpoints return `{"status":"ok"}` on success. The page checks the API on load and offers **Check again**. The web route reports an unavailable upstream as HTTP 503. PostgreSQL readiness is checked independently with `pg_isready`. Its named volume, `postgres_data`, survives container replacement and ordinary Compose shutdown.
+The status page displays frontend availability, API liveness, and database readiness. `/health` reports whether the API process responds. `/ready` returns HTTP 200 only after a PostgreSQL query succeeds. Both checks have same-origin web routes and disable caching. Use `alembic current` and `alembic check` for schema compatibility. PostgreSQL's named volume, `postgres_data`, survives container replacement and ordinary Compose shutdown.
 
 To stop the frontend, press Ctrl+C in its terminal. From the repository root, run `docker compose down` to stop and remove the local containers and network while keeping the database volume.
 
 ### Run the API on the host
 
-Stop the Compose API first if it owns port 8000. From the repository root, run the following. The API can start without PostgreSQL, Google, or Gemini credentials.
+Stop the Compose API first if it owns port 8000. The following launches the host API for liveness-only development with an empty database URL. Use Compose for database-backed development on Windows. The database hostname is available inside Compose and Psycopg's async runtime requires a selector-compatible event loop on Windows.
 
 ```powershell
 Set-Location apps/api
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 uv sync --locked --python 3.12
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
@@ -63,7 +68,42 @@ Copy the examples on initial setup. Preserve local values on subsequent runs. Gi
 | `OPSPILOT_LOG_LEVEL` | Root `.env` for Compose or `apps/api/.env` for the host API | App lifecycle logging level. Defaults to `INFO`. |
 | `POSTGRES_DB`, `POSTGRES_USER` | Root `.env` | Database and role initialized for a new local volume. Defaults to `opspilot`. |
 | `POSTGRES_PASSWORD` | Root `.env` | Required local-only PostgreSQL password. The example is a development placeholder. |
-| `OPSPILOT_API_URL` | `apps/web/.env.local` | Server-side FastAPI origin. Defaults to `http://127.0.0.1:8000`. Change it if the API uses a different host port. |
+| `OPSPILOT_DATABASE_URL` | Root `.env` for Compose or `apps/api/.env` for the host | `postgresql+psycopg` URL. Use `db:5432` in Compose. Percent-encode credentials. Empty disables database access and returns 503 from readiness. |
+| `OPSPILOT_DB_POOL_SIZE` | API environment | Retained connections per process. Defaults to 5. |
+| `OPSPILOT_DB_MAX_OVERFLOW` | API environment | Additional concurrent connections per process. Defaults to 5. |
+| `OPSPILOT_DB_POOL_TIMEOUT_SECONDS` | API environment | Maximum pool checkout wait. Defaults to 10 seconds. |
+| `OPSPILOT_DB_POOL_PRE_PING` | API environment | Test pooled connections before reuse. Defaults to true. |
+| `OPSPILOT_DB_CONNECT_TIMEOUT_SECONDS` | API environment | Driver connection timeout. Defaults to 3 seconds. |
+| `OPSPILOT_DB_READINESS_TIMEOUT_SECONDS` | API environment | Overall readiness probe deadline, including checkout and query. Defaults to 2 seconds. |
+| `OPSPILOT_API_URL` | `apps/web/.env.local` | Server-side FastAPI origin for both proxies. Defaults to `http://127.0.0.1:8000`. Change it if the API uses a different host port. |
+
+The API accepts `sslmode` and `sslrootcert` as optional URL query parameters. The example database role is a local development role. A production setup should give the runtime and migration roles the permissions they each need.
+
+## Database and migration workflow
+
+The FastAPI lifespan creates a lazy SQLAlchemy engine per process and disposes it on shutdown. The engine manages connection reuse, including checkout pre-ping. A database session belongs to one request, unit of work, or concurrent task. `UserRepository` flushes writes so generated values and constraint errors are visible to the caller. The caller controls commit and rollback, normally through `async with session.begin():`. Leaving a plain session context closes it and rolls back pending changes. End transactions before external-provider calls.
+
+Run inspection and migrations explicitly from the repository root. The CLI runs inside the Compose network where it can resolve `db`.
+
+```powershell
+docker compose exec -T api .venv/bin/alembic history
+docker compose exec -T api .venv/bin/alembic upgrade head --sql
+docker compose exec -T api .venv/bin/alembic upgrade head
+docker compose exec -T api .venv/bin/alembic current
+docker compose exec -T api .venv/bin/alembic check
+docker compose exec -T db psql -U opspilot -d opspilot -c '\d+ users'
+```
+
+To generate a future revision, first update the ORM model, rebuild the API image, and bring the development schema up to the current head. Mount the migration directory so the generated file is saved to the working tree.
+
+```powershell
+docker compose up --build --wait api
+docker compose exec -T api .venv/bin/alembic upgrade head
+$migrationDir = (Resolve-Path apps/api/migrations).Path
+docker compose run --rm --no-deps --volume "${migrationDir}:/app/migrations" api .venv/bin/alembic revision --autogenerate -m "describe the schema change"
+```
+
+Review the generated revision in `apps/api/migrations/versions`. Rebuild before applying it from the API image, then verify `current` and `check`. Run downgrade exercises only on the disposable test service. The normal development database can contain data.
 
 ## Checks
 
@@ -77,6 +117,16 @@ uv run --locked mypy
 uv run --locked pytest
 ```
 
+The default test invocation runs the unit suite. From the repository root, run PostgreSQL integration tests in their own Compose project.
+
+```powershell
+docker compose -f compose.test.yaml -p opspilot-db-tests up --wait --wait-timeout 90 db-test
+docker compose -f compose.test.yaml -p opspilot-db-tests run --no-deps --build --rm integration
+docker compose -f compose.test.yaml -p opspilot-db-tests down
+```
+
+The test database runs in tmpfs with a dedicated database and role, no published port, and an initialization marker. The suite checks those values before destructive migration or data cleanup. PostgreSQL-specific checks include concurrent duplicate subjects, transaction rollback, and upgrade → downgrade → re-upgrade with schema drift detection.
+
 Run the frontend commands from `apps/web`.
 
 ```powershell
@@ -87,7 +137,7 @@ npm.cmd run build
 npm.cmd run start -- --hostname 127.0.0.1
 ```
 
-From the root, `docker compose --env-file .env.example config --quiet` validates the sample configuration without starting containers. GitHub Actions installs from the lockfiles, runs the checks, and uses the web build for a Compose smoke test covering PostgreSQL readiness, direct API liveness, and same-origin success and failure responses.
+From the root, `docker compose --env-file .env.example config --quiet` validates the sample configuration without starting containers. GitHub Actions runs the locked checks and isolated database suite. The web job then uses the production build to verify both probes before and during a database outage and after PostgreSQL restarts.
 
 ## Troubleshooting
 
@@ -97,14 +147,17 @@ From the root, `docker compose --env-file .env.example config --quiet` validates
 | Port 8000 or 3000 is unavailable | Inspect `Get-NetTCPConnection -State Listen -LocalPort 3000,8000`. For an API port change, update both `OPSPILOT_API_PORT` and `OPSPILOT_API_URL`. Pass `--port` to Next.js to change its port. |
 | Status page shows **Unavailable** | Request the direct API URL, then the web origin's `/api/health`. Check `docker compose logs api` and restart Next.js if you changed `.env.local`. The proxy stops waiting for the API after three seconds. |
 | PostgreSQL is unhealthy | Run `docker compose ps` and `docker compose logs db`. Initialization variables apply to an empty volume. Changing the environment does not change credentials in an existing volume. |
+| `/health` works and `/ready` returns 503 | Check that the API has a database URL pointing to `db:5432` and that its database and role match PostgreSQL. Check `pg_isready` inside the database container. The API uses bounded probes and can recover on a subsequent request. |
+| `/ready` works but the users table is missing | Run `alembic current`, then apply the migration explicitly with `alembic upgrade head`. |
 | npm is blocked by PowerShell script policy | Use `npm.cmd` as shown above. |
 | A lockfile check fails | Check the declared runtimes and tool versions. If a manifest change was intentional, regenerate its lockfile and review the diff together. |
 
 ## Repository layout
 
-- `apps/api/app/api` contains HTTP routes. `apps/api/app/core` contains settings and logging. `apps/api/tests` covers liveness and settings validation.
+- `apps/api/app/api` contains HTTP routes. `apps/api/app/core` contains settings and logging. `app/db` manages the engine and session dependency, `app/models` holds the users mapping, and `app/repositories` contains typed database operations.
+- `apps/api/migrations` contains the Alembic environment and revisions. `apps/api/tests` contains unit and PostgreSQL integration tests.
 - `apps/web/app` contains the status page, its client component, styles, and the server-side health route.
-- `compose.yaml` defines API and PostgreSQL services. `.github/workflows/ci.yml` defines verification jobs.
+- `compose.yaml` defines development services, `compose.test.yaml` defines disposable database tests, and `.github/workflows/ci.yml` defines verification jobs.
 - `docs` contains the design documents and ADRs.
 
 Start with the [PRD](docs/PRD.md), [architecture](docs/ARCHITECTURE.md), [security](docs/SECURITY.md), [API contracts](docs/API_CONTRACTS.md), [database design](docs/DATABASE_DESIGN.md), and [roadmap](docs/DEVELOPMENT_ROADMAP.md). Contributors follow [AGENTS.md](AGENTS.md).

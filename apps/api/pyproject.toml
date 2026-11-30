@@ -4,9 +4,12 @@ version = "0.1.0"
 description = "OpsPilot AI HTTP API"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.17,<2",
     "fastapi>=0.165,<1",
+    "psycopg[binary]>=3.3,<4",
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.8,<3",
+    "sqlalchemy[asyncio]>=2.0.44,<2.1",
     "uvicorn>=0.34,<1",
 ]
 
@@ -21,6 +24,8 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not postgres'"
+markers = ["postgres: requires the disposable PostgreSQL Compose service"]
 
 [tool.ruff]
 target-version = "py312"
@@ -32,4 +37,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "tests"]
+files = ["app", "migrations", "tests"]

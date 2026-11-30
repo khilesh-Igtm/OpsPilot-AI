@@ -17,7 +17,7 @@ export default function StatusPage() {
       <main className="mx-auto max-w-4xl px-6 py-12 sm:px-8 sm:py-20">
         <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">System status</h1>
         <p className="mt-4 text-base text-slate-600">
-          Check whether the OpsPilot AI API is responding.
+          Check the web app, API process, and database connectivity.
         </p>
         <ApiHealth />
       </main>

@@ -2,7 +2,9 @@
 ## Components
 OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
 
-Phase 1.3 introduces SQLAlchemy and Alembic, Google OIDC, and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
+Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Later authentication milestones add Google OIDC and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
+
+Each configured API process creates one SQLAlchemy engine during lifespan startup. The engine establishes connections on demand and owns the pool. A request or concurrent task takes its own session. Services and units of work own transactions, and session cleanup rolls back pending work. The process disposes its engine on shutdown. The browser independently calls the same-origin `/api/health` and `/api/ready` proxies. FastAPI probes PostgreSQL with a bounded `SELECT 1`. Schema checks run through Alembic.
 
 ```mermaid
 flowchart TD
@@ -29,6 +31,6 @@ Use short transactions for state updates and keep provider calls and approval wa
 
 SSE carries sanitized sequenced events. Load authoritative run state when an event cursor is too old. Keep owned run records as the source of truth for effects, and keep orchestration checkpoints scoped to the context required for resumption.
 ## Repository
-The initial layout is `apps/web`, `apps/api/app/{api,core}`, `apps/api/tests`, `docs`, and `.github/workflows`. Add domain services, repositories, migrations, agents and adapters as their milestones begin.
+The application layout is `apps/web`, `apps/api/app/{api,core,db,models,repositories}`, `apps/api/migrations`, `apps/api/tests`, `docs`, and `.github/workflows`. Add domain services, agents, and adapters as their milestones begin.
 ## Nonfunctional requirements
 Tenant isolation, encryption of credentials, structured redacted logging, timeouts and bounded retries, reproducible migrations, explicit dependency locks. Define latency and capacity targets after measurement. Production OAuth consent, scopes, provider policies, deployment cost and browser compatibility remain to be verified.
