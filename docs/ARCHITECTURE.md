@@ -1,25 +1,34 @@
-# Architecture — proposed v0.1
+# Architecture
 ## Components
-Next.js + TypeScript + Tailwind/shadcn UI; FastAPI + Python API; LangGraph orchestration; Gemini model adapter; PostgreSQL + SQLAlchemy + Alembic; Google OAuth, Gmail and Calendar adapters. Browser speech recognition is optional, with text fallback. Docker Compose for local database and API; Vercel/Railway deployment candidates. Redis/Celery deferred until durable background workload requires a queue.
+OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
+
+Phase 1.3 introduces SQLAlchemy and Alembic, Google OIDC, and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
 
 ```mermaid
 flowchart TD
- U[User] --> W[Next.js web]
- W -->|HTTPS / SSE| A[FastAPI]
+ U[User] -->|Same-origin HTTP and SSE| W[Next.js web origin]
+ W -->|Internal HTTP| A[FastAPI]
  A --> P[(PostgreSQL)]
  A --> G[LangGraph]
  G --> M[Gemini adapter]
  G --> V[Tool policy and validation]
+ V -->|Authorized reads| T[Workspace adapters]
  V --> H[Approval gate]
- H --> T[Google adapters]
+ H --> T
  T --> E[Gmail and Calendar]
  G --> P
 ```
 ## Boundaries and lifecycle
-API verifies session, resource ownership and schema. Agent proposes allowlisted tool calls. Policy validates tool arguments and permissions. Reads can execute under granted scopes; external writes require a durable approval bound to payload hash, owner and expiration. Tool results return to the agent as untrusted data. Store run state and checkpoints; stream sanitized events. Approval resumes an existing run, not a new unconstrained instruction.
+The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
+
+Generate the preview from a versioned, immutable payload. Bind approval to the owner, run, execution, connection, canonical payload hash and expiration. Changes require a new proposal. Approval resumes the existing run. Before dispatch, atomically verify the claim, owner, current connection, cancellation and approval, then consume the approval and record dispatch intent.
 ## Runtime and recovery
-Run states: queued, running, awaiting_approval, succeeded, failed, cancelled, uncertain. Use durable run records, bounded execution and a recoverable claim/lease strategy before production. SSE is a presentation channel, not a job queue. Reconnect using event sequence IDs; clients can query run state. No database transaction remains open during provider calls or approval waits. Reconcile external writes with unknown outcomes; exactly-once delivery is not assumed.
-## Proposed repository
-apps/web; apps/api/app/{api,core,models,schemas,services,repositories,agents,tools,db}; apps/api/tests; apps/api/alembic; docs; .github/workflows.
+Run states are queued, running, awaiting approval, succeeded, failed, cancelled and uncertain. Claim work with an expiring lease and an advancing claim token. Require the current token for renewals, state transitions and dispatch intent. A worker with an expired or replaced claim must stop. A token protects database transitions and cannot undo an external call already in flight.
+
+Use short transactions for state updates and keep provider calls and approval waits outside them. If a worker loses its claim after dispatch intent was recorded, or a write times out after it may have reached the provider, mark the attempt uncertain and reconcile using provider evidence when available. Avoid automatic resend on an uncertain outcome. Cancellation wins only if it commits before dispatch intent.
+
+SSE carries sanitized sequenced events. Load authoritative run state when an event cursor is too old. Keep owned run records as the source of truth for effects, and keep orchestration checkpoints scoped to the context required for resumption.
+## Repository
+The initial layout is `apps/web`, `apps/api/app/{api,core}`, `apps/api/tests`, `docs`, and `.github/workflows`. Add domain services, repositories, migrations, agents and adapters as their milestones begin.
 ## Nonfunctional requirements
 Tenant isolation, encryption of credentials, structured redacted logging, timeouts and bounded retries, reproducible migrations, explicit dependency locks. Define latency and capacity targets after measurement. Production OAuth consent, scopes, provider policies, deployment cost and browser compatibility remain to be verified.

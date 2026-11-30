@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
+      - run: uv sync --locked --python 3.12
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy
+      - run: uv run --locked pytest
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: docker compose --env-file .env.example config --quiet
+        working-directory: .
+      - run: docker compose --env-file .env.example up --build --wait --wait-timeout 90 db
+        working-directory: .
+      - name: Verify PostgreSQL readiness
+        working-directory: .
+        run: docker compose --env-file .env.example exec -T db pg_isready -h 127.0.0.1 -U opspilot -d opspilot
+      - name: Verify direct and same-origin HTTP behavior
+        working-directory: .
+        run: |
+          npm --prefix apps/web run start -- --hostname 127.0.0.1 &
+          web_pid=$!
+          trap 'kill "$web_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ >/dev/null
+          test "$(curl --silent --show-error --write-out '%{http_code}' http://127.0.0.1:3000/api/health)" = '{"status":"unavailable"}503'
+          docker compose --env-file .env.example up --build --wait --wait-timeout 90 api
+          test "$(curl --fail --silent --show-error http://127.0.0.1:8000/health)" = '{"status":"ok"}'
+          test "$(curl --fail --silent --show-error http://127.0.0.1:3000/api/health)" = '{"status":"ok"}'
+      - name: Print Compose diagnostics on failure
+        if: failure()
+        working-directory: .
+        run: docker compose --env-file .env.example logs --no-color
+      - name: Stop Compose services
+        if: always()
+        working-directory: .
+        run: docker compose --env-file .env.example down

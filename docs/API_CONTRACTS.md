@@ -1,14 +1,21 @@
-# API contracts — provisional
-Base path /api/v1 except /health. JSON unless SSE. Authenticated operations enforce ownership. Use consistent errors: {"error":{"code":"...","message":"...","request_id":"..."}}. Never expose provider credentials or stack traces.
+# API contracts
+
+## Phase 1.2
+
+FastAPI `GET /health` returns HTTP 200 and `{"status":"ok"}` when the API process is responding. It makes no database or provider checks. The browser calls Next.js `GET /api/health` on the web origin. The route verifies the upstream liveness response and returns HTTP 503 with `{"status":"unavailable"}` on a timeout, connection failure, unsuccessful status, or invalid response. The proxy response is non-cacheable.
+
+## Provisional later contracts
+
+Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.
 | Method | Route | Result |
 |---|---|---|
-| GET | /health | 200 process health |
 | GET | /auth/google | redirect to login consent |
 | GET | /auth/callback | validate OAuth callback; establish session |
 | POST | /auth/logout | 204 revoke session |
 | GET | /users/me | 200 identity |
 | GET | /connections | 200 sanitized connections |
 | GET | /connections/google/authorize | redirect to integration consent |
+| GET | /connections/google/callback | validate integration state and bind grant to signed-in owner |
 | DELETE | /connections/{id} | 204 disconnect |
 | POST | /conversations | 201 conversation |
 | GET | /conversations | 200 paginated list |
@@ -16,7 +23,11 @@ Base path /api/v1 except /health. JSON unless SSE. Authenticated operations enfo
 | POST | /agent/runs | 202 run ID; body conversation_id, text; idempotency header |
 | GET | /agent/runs/{id} | 200 current status |
 | GET | /agent/runs/{id}/events | SSE with event IDs and reconnect support |
-| POST | /approvals/{id}/approve | 202 resume; validate exact payload binding |
+| POST | /agent/runs/{id}/cancel | 200 with cancelled status if dispatch has not started; 409 if dispatch already owns the outcome |
+| GET | /approvals/{id} | 200 authorized immutable preview, payload version/hash, status and expiry |
+| POST | /approvals/{id}/approve | 202 resume after validating the submitted preview hash against the stored payload binding |
 | POST | /approvals/{id}/reject | 200 rejected |
 
-Errors: 401 unauthenticated, 403 disallowed action, 404 absent/inaccessible owned resource, 409 conflict or stale approval, 422 invalid input, 429 rate limit, 503 dependency unavailable. Mutations require CSRF protection if cookie authenticated. Separate login scopes from integration consent. Exact session transport and OpenAPI schemas to be finalized before implementation.
+Use 401 for unauthenticated requests, 403 for disallowed actions, 404 for absent or inaccessible resources, 409 for conflicts or stale approvals, 422 for invalid input, 429 for throttling, and 503 for dependency unavailability. Reject a reused run idempotency key with different input. Once dispatch intent is recorded, clients query run state for provider confirmation or uncertainty. Reconnect SSE with `Last-Event-ID` and reload current run state if the cursor is too old.
+
+Use same-origin requests with an opaque HttpOnly session cookie and CSRF protection on mutations. Keep the login and integration OAuth flows distinct. Finalize exact OpenAPI schemas as each milestone starts.
