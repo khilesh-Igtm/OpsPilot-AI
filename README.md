@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.5 adds a dedicated sign-in page, authenticated navigation, and account revalidation across tabs and browser history.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. See the [authentication release runbook](docs/AUTH_RELEASE_RUNBOOK.md) for Phase 1.3 configuration, verification, and maintenance.
 
 ## Prerequisites
 

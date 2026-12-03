@@ -11,7 +11,7 @@ from app.adapters.google_oidc import (
     ProviderUnavailable,
     verify_identity,
 )
-from tests.oidc_fixture import CLIENT_ID, claims
+from tests.oidc_fixture import CLIENT_ID, ORIGIN, TOKEN_ENDPOINT, FakeGoogle, claims
 
 NONCE = "synthetic-nonce"
 
@@ -78,3 +78,25 @@ async def test_failed_discovery_is_sanitized() -> None:
     with pytest.raises(ProviderUnavailable) as error:
         await provider.authorization_url("state", "nonce", "verifier")
     assert "synthetic-private-detail" not in str(error.value)
+
+
+@pytest.mark.anyio
+async def test_out_of_range_provider_token_metadata_is_sanitized() -> None:
+    fake = FakeGoogle()
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if str(request.url) == TOKEN_ENDPOINT:
+            return httpx2.Response(
+                200, content=b'{"expires_in":1e309,"detail":"synthetic-private-detail"}'
+            )
+        return fake.handle(request)
+
+    provider = GoogleOIDC(
+        CLIENT_ID,
+        "synthetic-secret",
+        ORIGIN + "/api/auth/google/callback",
+        httpx2.MockTransport(respond),
+    )
+    with pytest.raises(ProviderUnavailable) as error:
+        await provider.authenticate("synthetic-code", NONCE, "synthetic-verifier")
+    assert str(error.value) == ""

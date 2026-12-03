@@ -51,6 +51,11 @@ createServer((request, response) => {
       otherActive = true;
       return redirect("/account");
     case "/api/auth/me":
+      if (cookies.includes("fixture-auth=upstream-detail")) {
+        response.setHeader("Set-Cookie", "opspilot_session=; Max-Age=0" + cookieFlags);
+        response.writeHead(503, { "Content-Type": "text/html" }).end("<p>Synthetic upstream diagnostic</p>");
+        return;
+      }
       if (cookies.includes("fixture-auth=unavailable")) return json(503, { detail: "Authentication unavailable" });
       if (cookies.includes("fixture-auth=forbidden")) return json(403, { detail: "Forbidden" });
       if (cookies.includes("fixture-auth=malformed")) return json(200, { user: { email: "untrusted@example.test" } });

@@ -206,6 +206,15 @@ test("server 503 preserves the cookie and a retry recovers", async ({ page }) =>
   await expect(page.getByText("browser@example.test")).toBeVisible();
 });
 
+test("proxy replaces a non-contract upstream error body and drops its cookie", async ({ page }) => {
+  await setFixtureCookie(page, "fixture-auth", "upstream-detail");
+  const result = await page.request.get("/api/auth/me");
+  expect(result.status()).toBe(503);
+  expect(result.headers()["cache-control"]).toContain("no-store");
+  expect(result.headers()["set-cookie"]).toBeUndefined();
+  expect(await result.json()).toEqual({ detail: "Authentication unavailable" });
+});
+
 test("browser revalidation distinguishes a refused check, malformed responses, and network failure", async ({ page }) => {
   await signIn(page);
   for (const [mode, text] of [

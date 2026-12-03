@@ -10,49 +10,24 @@ FastAPI `GET /ready` performs a bounded PostgreSQL `SELECT 1`. It returns HTTP 2
 
 Next.js `GET /api/ready` validates the upstream response and also reports proxy deadline expiry as a timeout. Both direct probes and both same-origin proxies send `Cache-Control: no-store`. The users repository has no public routes.
 
-## Phase 1.3.2
+## Authentication and session contract
 
-The browser and FastAPI use these same-origin auth paths. Every auth response uses no-store. The callback redirects to the configured frontend with a fixed destination and a coarse error on failure.
-
-| Method | Route | Result |
+| Method and route | Access | Success or redirect |
 |---|---|---|
-| GET | `/api/auth/google/login` | 303 to Google and a ten-minute browser binding cookie |
-| GET | `/api/auth/google/callback` | 303 to `/account` or `/?auth=denied\|invalid\|unavailable` |
-| GET | `/api/auth/me` | 200 with `user: {id, email, display_name}` and `csrf_token`, 401 if the session is invalid |
-| POST | `/api/auth/logout` | 204 with cookie removal, 403 for rejected Origin or CSRF proof |
+| `GET /api/auth/google/login` | Public | 303 to Google with a ten-minute browser-binding cookie |
+| `GET /api/auth/google/callback` | Public, flow-bound | 303 to the fixed account route or an allowlisted error page |
+| `GET /api/auth/me` | Active session | 200 with `user: {id, email, display_name}`, `csrf_token`, and `X-Session-Activity-Interval` response header |
+| `GET /api/auth/sessions` | Active session, owner-scoped | 200 array with `id`, `created_at`, `last_activity_at`, `expires_at`, and `current` |
+| `DELETE /api/auth/sessions/{session_id}` | Active session, owner-scoped mutation | 204 for an owned session, including an already-revoked one. Clears the cookie if it revokes the calling session |
+| `POST /api/auth/logout-all` | Active session, owner-scoped mutation | 204, revoking the caller's sessions and clearing the current cookie |
+| `POST /api/auth/activity` | Active session, owner-scoped mutation | 204. Writes are throttled and leave absolute expiry fixed |
+| `POST /api/auth/logout` | Exact Origin, CSRF proof when the session is active | 204 and cookie removal. Idempotent after revocation |
 
-When the session is valid, logout requires the configured frontend Origin and `X-CSRF-Token` from `/me`. Logout from the configured Origin is idempotent after session revocation. Database failure can return 503. These implemented routes supersede the provisional login and identity paths below.
+Protected calls return `401` for missing, invalid, expired, or revoked sessions and inactive or deleted accounts. Mutations require the exact configured Origin and the session-bound `X-CSRF-Token` obtained from `/me`. A failed proof returns `403`. Unknown, malformed, and foreign resource selectors return `404`. Authentication storage errors return a sanitized `503`. Session reads leave idle expiry untouched.
 
-## Phase 1.3.3
+Direct FastAPI probe, documentation, and OpenAPI routes are public. The frontend exposes public `/`, guest-only `/sign-in`, protected `/account`, and the allowlisted same-origin API routes. FastAPI applies the access policy on both direct and proxied requests. The proxy forwards only cookies, Origin, and CSRF proof as application request headers. It returns allowlisted error messages, ignores cookies from upstream errors, and uses `Cache-Control: private, no-store`. Proxy transport failure or unexpected status returns a sanitized `503` with `code: network` or `code: malformed`. The browser also validates the shape of successful identity responses.
 
-All endpoints below require an active session. Session reads are passive. Mutations also require the exact configured Origin and the session-bound `X-CSRF-Token` returned by `/me`.
-
-| Method | Route | Result |
-|---|---|---|
-| GET | `/api/auth/sessions` | 200 array of owned active sessions with `id`, `created_at`, `last_activity_at`, `expires_at`, and `current`. |
-| DELETE | `/api/auth/sessions/{session_id}` | 204 for an owned session, including an already-revoked row if the caller still has a valid session. Clears the current cookie when revoking the caller. |
-| POST | `/api/auth/logout-all` | 204 revoking all of the caller's sessions and clearing the cookie. A revoked caller receives 401 on retry. |
-| POST | `/api/auth/activity` | 204 for authenticated interaction. Writes are throttled and absolute expiry stays fixed. |
-
-Expired, invalid, and revoked sessions receive 401. Invalid Origin or CSRF proof receives 403. Missing, malformed, and foreign session IDs have the same 404 response. Service failure can return 503. The established `/me` JSON and idempotent `/logout` contracts are preserved. Responses use no-store and session lists omit token hashes and credentials.
-
-## Phase 1.3.4
-
-| Access | Routes |
-|---|---|
-| Public | `GET /health`, `GET /ready`, Google login and callback, FastAPI documentation and OpenAPI routes |
-| Origin-checked, idempotent | `POST /api/auth/logout`. An active session also requires its CSRF proof. |
-| Authenticated | `GET /api/auth/me` |
-| Owner-scoped | `GET /api/auth/sessions` |
-| Owner-scoped and mutation-checked | `DELETE /api/auth/sessions/{session_id}`, `POST /api/auth/logout-all`, `POST /api/auth/activity` |
-
-FastAPI enforces these policies on direct requests and through the Next.js proxy. The proxy forwards only cookies, Origin and CSRF proof as request headers. A missing, invalid, expired or revoked session or an inactive or deleted account receives `401`. An authenticated mutation with a rejected Origin or CSRF proof receives `403`. Foreign, unknown or malformed session UUIDs receive `404`. The API and proxy both accept hyphenated UUIDs with either hex case. Malformed paths rejected by the proxy receive its generic `404`. Authentication storage errors produce a sanitized `503` and auth responses are non-cacheable.
-
-## Phase 1.3.5 web behavior
-
-The FastAPI contract is unchanged. The same-origin proxy forwards `X-Session-Activity-Interval` from `GET /api/auth/me`. Auth proxy responses use `Cache-Control: private, no-store`. A proxy transport failure or unexpected upstream status returns a sanitized 503 with `code` set to `network` or `malformed` respectively. FastAPI's own 503 remains available as temporary unavailability. The browser checks the shape of a 200 identity response before use.
-
-The web callback maps a successful FastAPI callback to the local account page with a transient sign-in notification marker and maps recognized errors to the local sign-in page. The fixed Google initiation redirect still comes from FastAPI. `/sign-in?next=/account` preserves the existing protected route. Other values fall back to `/account`, including duplicate parameters, encoded aliases, external URLs and auth paths. Neither the return input nor the marker is sent to Google or used as proof of identity.
+FastAPI's callback redirects to the configured origin at `/account` or `/?auth=denied|invalid|unavailable`. Next.js maps those to the local account page with a temporary notification marker or to `/sign-in` with the recognized error. The only supported return destination is the exact path `/account`. Other inputs fall back to that path. Neither the return input nor the notification marker establishes identity. See the [release runbook](AUTH_RELEASE_RUNBOOK.md) for deployment and maintenance.
 
 ## Provisional later contracts
 

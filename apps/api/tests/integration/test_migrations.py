@@ -47,6 +47,25 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             assert inspector.has_table("sessions")
             assert inspector.has_table("oauth_transactions")
             assert inspector.get_columns("sessions")[-1]["name"] == "last_activity_at"
+            assert {index["name"] for index in inspector.get_indexes("sessions")} >= {
+                "ix_sessions_expires_at",
+                "ix_sessions_user_id",
+                "ix_sessions_last_activity_at",
+            }
+            assert "ix_oauth_transactions_expires_at" in {
+                index["name"] for index in inspector.get_indexes("oauth_transactions")
+            }
+            assert {
+                constraint["name"] for constraint in inspector.get_check_constraints("sessions")
+            } == {"ck_sessions_expiry_after_creation", "ck_sessions_activity_within_lifetime"}
+            assert [
+                constraint["column_names"]
+                for constraint in inspector.get_unique_constraints("sessions")
+            ] == [["token_hash"]]
+            (owner_fk,) = inspector.get_foreign_keys("sessions")
+            assert owner_fk["constrained_columns"] == ["user_id"]
+            assert owner_fk["referred_table"] == "users"
+            assert owner_fk.get("options", {}).get("ondelete") == "CASCADE"
             assert users_revision(connection) == "0003_session_activity"
         command.check(migration_config)
 
@@ -70,8 +89,17 @@ def test_upgrade_downgrade_reupgrade_and_drift(
                 ),
                 ids,
             )
+            original = connection.execute(
+                text("SELECT id, user_id, token_hash, created_at, expires_at FROM sessions")
+            ).one()
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT id, user_id, token_hash, created_at, expires_at FROM sessions")
+                ).one()
+                == original
+            )
             assert (
                 connection.execute(
                     text("SELECT last_activity_at = created_at FROM sessions")
@@ -80,7 +108,12 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             )
         command.downgrade(migration_config, "0002_auth_sessions")
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT count(*) FROM sessions")).scalar_one() == 1
+            assert (
+                connection.execute(
+                    text("SELECT id, user_id, token_hash, created_at, expires_at FROM sessions")
+                ).one()
+                == original
+            )
 
         command.downgrade(migration_config, "0001_create_users")
         with engine.connect() as connection:

@@ -22,6 +22,19 @@ function unavailable(navigation: boolean, code: "network" | "malformed") {
   return Response.json({ detail: "Authentication unavailable", code }, { status: 503, headers: authHeaders });
 }
 
+async function publicAuthError(upstream: Response, headers: Headers) {
+  const { status } = upstream;
+  if (status === 401) return Response.json({ detail: "Sign in required" }, { status, headers });
+  if (status === 404) return Response.json({ detail: "Session not found" }, { status, headers });
+  if (status === 503) return Response.json({ detail: "Authentication unavailable" }, { status, headers });
+
+  const body: unknown = await upstream.json().catch(() => null);
+  const detail = typeof body === "object" && body !== null && "detail" in body &&
+    (body.detail === "Forbidden origin" || body.detail === "Invalid CSRF token")
+    ? body.detail : "Forbidden";
+  return Response.json({ detail }, { status, headers });
+}
+
 async function forward(request: Request, context: Context) {
   const path = (await context.params).path.join("/");
   const navigation = path === "google/login" || path === "google/callback";
@@ -60,18 +73,22 @@ async function forward(request: Request, context: Context) {
 
   try {
     const upstream = await fetchAuth(endpoint, { method, headers: forwarded }, query);
-    for (const cookie of upstream.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
     const location = upstream.headers.get("location");
     if (navigation && upstream.status === 303 && location) {
       const target = path === "google/callback" ? callbackLocation(location) : location;
       if (!target) return unavailable(true, "malformed");
+      for (const cookie of upstream.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
       headers.set("Location", target);
       return new Response(null, { status: 303, headers });
     }
     if (!navigation && upstream.status === 204) {
+      for (const cookie of upstream.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
       return new Response(null, { status: 204, headers });
     }
-    if (!navigation && [200, 401, 403, 404, 503].includes(upstream.status)) {
+    if (!navigation && [401, 403, 404, 503].includes(upstream.status)) {
+      return await publicAuthError(upstream, headers);
+    }
+    if (!navigation && upstream.status === 200) {
       const content = await upstream.text();
       const interval = upstream.headers.get(ACTIVITY_HEADER);
       if (path === "me" && interval !== null) headers.set(ACTIVITY_HEADER, interval);

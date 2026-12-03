@@ -157,7 +157,15 @@ class GoogleOIDC:
             if error.error == "invalid_grant":
                 raise InvalidIdentity from None
             raise ProviderUnavailable from None
-        except (TimeoutError, httpx2.HTTPError, ValueError, TypeError, KeyError, JoseError):
+        except (
+            TimeoutError,
+            httpx2.HTTPError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            KeyError,
+            JoseError,
+        ):
             raise ProviderUnavailable from None
 
         return verify_identity(id_token, keys, self.client_id, nonce)
