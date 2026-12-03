@@ -42,8 +42,17 @@ def test_upgrade_downgrade_reupgrade_and_drift(
                 "ck_users_google_sub_nonblank",
                 "ck_users_email_nonblank",
             }
-            assert users_revision(connection) == "0001_create_users"
+            assert inspector.has_table("sessions")
+            assert inspector.has_table("oauth_transactions")
+            assert users_revision(connection) == "0002_auth_sessions"
         command.check(migration_config)
+
+        command.downgrade(migration_config, "0001_create_users")
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            assert inspector.has_table("users")
+            assert not inspector.has_table("sessions")
+            assert not inspector.has_table("oauth_transactions")
 
         command.downgrade(migration_config, "base")
         with engine.connect() as connection:
@@ -53,7 +62,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
             assert inspect(connection).has_table("users")
-            assert users_revision(connection) == "0001_create_users"
+            assert users_revision(connection) == "0002_auth_sessions"
         command.check(migration_config)
     finally:
         engine.dispose()

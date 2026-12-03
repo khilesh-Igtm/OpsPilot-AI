@@ -7,6 +7,14 @@
 - Rate-limit requests, bound tool iterations and provider timeouts, sanitize streamed events and logs. Use synthetic test fixtures. Define deletion, revocation, retention and incident handling before public launch.
 - Threat tests: cross-tenant ID access, CSRF, stale/replayed approval, injected email instructions, token leak, duplicate sends, revoked consent, interrupted execution.
 
+## Google login and browser sessions
+
+OAuth delegates access to a resource through an access token. OpenID Connect adds a signed ID token that asserts identity. The authorization code is a short-lived exchange credential. A refresh token would renew provider access and is unnecessary for login. OpsPilot validates the ID token, discards the provider response, and issues its own session. Authentication establishes who the user is. Authorization still checks their ownership and permissions for each resource.
+
+State correlates the callback with a browser-bound, single-use transaction. Nonce binds the signed identity response to that transaction. PKCE S256 binds the authorization code to the backend verifier. Google login uses verified email and subject and stores no Google tokens. The app session is opaque and revocable. A fresh token after login prevents session fixation.
+
+Logout requires an exact Origin and session-derived CSRF proof. CSRF protects against requests induced by another origin. React escapes profile text and cookie tokens stay HttpOnly. An XSS flaw could still send authorized same-origin requests. Only the configured app origin and discovered, allowlisted Google endpoints can receive auth redirects. Production proxies must redact query strings on callback paths and exclude Cookie, Set-Cookie and Authorization values from logs and traces.
+
 ## Workspace data and model processing
 
 Google's [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools/) is [scheduled to take effect February 1, 2027](https://developers.google.com/workspace/guides/quota-usage-tiers). Covered agentic access must use Google's approved Workspace tool interface. Evaluate the hosted Gmail and Calendar MCP servers first. Validate minimum scopes, consent verification, assessment obligations, provider approval behavior, prompt-injection controls and retention before real data use. Google documents that [Gmail read scope is restricted](https://developers.google.com/workspace/gmail/api/auth/scopes).

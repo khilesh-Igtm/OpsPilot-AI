@@ -20,14 +20,24 @@ The Google-only identity boundary replaces the provisional `(issuer, subject)` p
 
 PostgreSQL stores timestamp instants and returns them with the session's time-zone offset. Direct SQL updates must set `updated_at` explicitly. A profile update that produces no SQL UPDATE keeps the timestamp. The initial migration installs no timestamp trigger.
 
-`UserRepository` flushes changes within a caller-owned transaction; lookup and update return `None` for a missing user. PostgreSQL enforces `uq_users_google_sub`. For future provisioning, catch SQLSTATE `23505` for that specific constraint, roll back the failed transaction (or a savepoint), and re-read by the same verified subject in a usable transaction. A prior lookup alone cannot arbitrate a race.
+`UserRepository` flushes changes within a caller-owned transaction. Lookups and updates return `None` for a missing user. `upsert_google` uses PostgreSQL ON CONFLICT on `google_sub` and updates only active users. PostgreSQL arbitrates concurrent provisioners.
+
+## Implemented in Phase 1.3.2
+
+Revision `0002_auth_sessions` adds two tables. All times are timezone-aware.
+
+| Table | Fields and constraints |
+|---|---|
+| `oauth_transactions` | `state_hash` primary key, `browser_hash`, `nonce`, `verifier`, and indexed `expires_at`. Atomic DELETE RETURNING consumes a valid state and browser binding. |
+| `sessions` | UUID primary key, indexed `user_id` foreign key with cascade delete, unique `token_hash`, `created_at`, indexed `expires_at`, nullable `revoked_at`, and an expiry-after-creation check. |
+
+Browser session tokens, authorization codes, and Google tokens are absent from these tables. The short-lived PKCE verifier is server-side and removed on consumption or expiry cleanup. Both tables are removed on downgrade to revision 0001, which preserves existing users.
 
 ## Provisional later tables
 
 All identifiers are UUID unless otherwise justified. Use timezone-aware timestamps and enforce constraints through migrations.
 | Table | Key fields |
 |---|---|
-| sessions | id, user_id, token_hash, expires_at, revoked_at |
 | oauth_connections | id, user_id, provider, provider_subject, encrypted_token_data, scopes, status, expires_at |
 | conversations | id, user_id, title, created_at |
 | messages | id, conversation_id, role, content, created_at |

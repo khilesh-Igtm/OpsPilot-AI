@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
@@ -18,6 +19,25 @@ class UserProfile:
 class UserRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def upsert_google(self, subject: str, profile: UserProfile) -> User | None:
+        fields = {
+            "email": profile.email,
+            "email_verified": profile.email_verified,
+            "display_name": profile.display_name,
+            "avatar_url": profile.avatar_url,
+        }
+        statement = (
+            insert(User)
+            .values(google_sub=subject, **fields)
+            .on_conflict_do_update(
+                index_elements=[User.google_sub],
+                set_={**fields, "updated_at": func.statement_timestamp()},
+                where=User.is_active.is_(True),
+            )
+            .returning(User)
+        )
+        return (await self.session.scalars(statement)).one_or_none()
 
     async def create(self, *, google_sub: str, profile: UserProfile) -> User:
         user = User(

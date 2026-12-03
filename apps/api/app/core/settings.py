@@ -1,9 +1,12 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
+
+CALLBACK_PATH = "/api/auth/google/callback"
 
 
 def parse_postgres_url(value: SecretStr) -> URL:
@@ -38,6 +41,48 @@ class Settings(BaseSettings):
     db_pool_pre_ping: bool = True
     db_connect_timeout_seconds: int = Field(default=3, ge=2)
     db_readiness_timeout_seconds: float = Field(default=2, gt=0, allow_inf_nan=False)
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    google_redirect_uri: str = ""
+    frontend_url: str = "http://127.0.0.1:3000"
+    session_ttl_seconds: int = Field(default=604800, ge=60, le=2592000)
+    session_cookie_secure: bool = True
+    auth_local_development: bool = False
+
+    @model_validator(mode="after")
+    def validate_auth(self) -> "Settings":
+        origin = urlsplit(self.frontend_url)
+        if (
+            origin.scheme not in {"http", "https"}
+            or not origin.hostname
+            or origin.username is not None
+            or self.frontend_url != f"{origin.scheme}://{origin.netloc}"
+            or any(character.isspace() or ord(character) < 32 for character in self.frontend_url)
+            or "\\" in self.frontend_url
+        ):
+            raise ValueError("OPSPILOT_FRONTEND_URL must be a bare HTTP origin")
+        if not self.session_cookie_secure and (
+            not self.auth_local_development
+            or origin.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or origin.scheme != "http"
+        ):
+            raise ValueError("Insecure cookies require explicit loopback development")
+        if (
+            self.google_redirect_uri
+            and self.google_redirect_uri != self.frontend_url + CALLBACK_PATH
+        ):
+            raise ValueError("Google redirect URI must use the configured frontend callback")
+        if self.google_configured and self.session_cookie_secure and origin.scheme != "https":
+            raise ValueError("Secure Google login requires an HTTPS frontend origin")
+        return self
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(
+            self.google_client_id.strip()
+            and self.google_client_secret.get_secret_value().strip()
+            and self.google_redirect_uri
+        )
 
     @field_validator("database_url", mode="before")
     @classmethod

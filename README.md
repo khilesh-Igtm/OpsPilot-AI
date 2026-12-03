@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.1 adds the PostgreSQL users schema, an async data layer, and independent API and database checks on the status page.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.2 adds Google sign-in, PostgreSQL-backed browser sessions, and a protected account page.
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ Stop the Compose API first if it owns port 8000. The following launches the host
 Set-Location apps/api
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 uv sync --locked --python 3.12
-uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
 ## Environment variables
@@ -76,8 +76,31 @@ Copy the examples on initial setup. Preserve local values on subsequent runs. Gi
 | `OPSPILOT_DB_CONNECT_TIMEOUT_SECONDS` | API environment | Driver connection timeout. Defaults to 3 seconds. |
 | `OPSPILOT_DB_READINESS_TIMEOUT_SECONDS` | API environment | Overall readiness probe deadline, including checkout and query. Defaults to 2 seconds. |
 | `OPSPILOT_API_URL` | `apps/web/.env.local` | Server-side FastAPI origin for both proxies. Defaults to `http://127.0.0.1:8000`. Change it if the API uses a different host port. |
+| `OPSPILOT_GOOGLE_CLIENT_ID`, `OPSPILOT_GOOGLE_CLIENT_SECRET` | Root `.env` | Web OAuth credentials for FastAPI. Blank credentials disable login. |
+| `OPSPILOT_GOOGLE_REDIRECT_URI` | Root `.env` | Exact Google-authorized callback URI on the frontend origin. |
+| `OPSPILOT_FRONTEND_URL` | Root `.env` | Bare browser origin used for redirects and Origin validation. |
+| `OPSPILOT_SESSION_TTL_SECONDS` | Root `.env` | Absolute session lifetime. Defaults to 604800 seconds, or seven days. |
+| `OPSPILOT_SESSION_COOKIE_SECURE`, `OPSPILOT_AUTH_LOCAL_DEVELOPMENT` | Root `.env` | Secure defaults to true. Local loopback HTTP requires secure=false and local development=true. |
 
 The API accepts `sslmode` and `sslrootcert` as optional URL query parameters. The example database role is a local development role. A production setup should give the runtime and migration roles the permissions they each need.
+
+## Configure Google sign-in locally
+
+1. In Google Cloud Console, select your project and open Google Auth Platform. Configure the branding, audience, and consent screen. For an external app in testing mode, add your account as a test user.
+2. Create an OAuth client of type **Web application**. Add the authorized redirect URI `http://127.0.0.1:3000/api/auth/google/callback` exactly. The backend uses OpenID Connect rather than a browser SDK. The requested scopes are `openid email profile`.
+3. Copy the auth settings from `.env.example` into the root `.env` if missing. Set the real client ID and secret there. Match the exact frontend origin and use `127.0.0.1` consistently when opening the app.
+4. Start the services from the repository root and apply revision 0002.
+
+```powershell
+docker compose config --quiet
+docker compose up --build --wait --wait-timeout 90
+docker compose exec -T api .venv/bin/alembic upgrade head
+docker compose exec -T api .venv/bin/alembic current
+```
+
+From `apps/web`, run `npm.cmd ci` and `npm.cmd run dev -- --hostname 127.0.0.1`. Open the status page, select **Continue with Google**, and confirm that the account page displays the signed-in identity. Reload the account page, sign out, and revisit it to confirm that it returns to the status page. Cancel consent on a fresh login to exercise the fixed error redirect.
+
+For a redirect mismatch, compare the registered URI, configured URI, and browser host exactly. For an invalid or expired flow, start a new login in the same browser. For an unavailable error, check the API's readiness and migration revision, then check whether the API can reach Google's discovery, token and JWKS endpoints. Avoid dumping callback URLs, request headers, credentials, or tokens while debugging. [Google OIDC setup](https://developers.google.com/identity/openid-connect/openid-connect)
 
 ## Database and migration workflow
 
@@ -134,10 +157,12 @@ npm.cmd ci
 npm.cmd run lint
 npm.cmd run typecheck
 npm.cmd run build
+npm.cmd exec -- playwright install chromium
+npm.cmd run test:e2e
 npm.cmd run start -- --hostname 127.0.0.1
 ```
 
-From the root, `docker compose --env-file .env.example config --quiet` validates the sample configuration without starting containers. GitHub Actions runs the locked checks and isolated database suite. The web job then uses the production build to verify both probes before and during a database outage and after PostgreSQL restarts.
+From the root, `docker compose --env-file .env.example config --quiet` validates the sample configuration without starting containers. GitHub Actions runs the locked checks and isolated database suite. Backend auth tests use synthetic Google signing keys and mocked HTTP endpoints. Playwright uses Chromium and a local fixture behind the real Next.js proxy. The web job also verifies both probes before and during a database outage and after PostgreSQL restarts.
 
 ## Troubleshooting
 
@@ -155,8 +180,9 @@ From the root, `docker compose --env-file .env.example config --quiet` validates
 ## Repository layout
 
 - `apps/api/app/api` contains HTTP routes. `apps/api/app/core` contains settings and logging. `app/db` manages the engine and session dependency, `app/models` holds the users mapping, and `app/repositories` contains typed database operations.
+- `apps/api/app/adapters/google_oidc.py` handles discovery, code exchange, and signature and claim validation. `app/services/auth.py` owns OAuth and session transactions. `app/api/auth.py` handles cookies, redirects, origin checks, and authenticated dependencies.
 - `apps/api/migrations` contains the Alembic environment and revisions. `apps/api/tests` contains unit and PostgreSQL integration tests.
-- `apps/web/app` contains the status page, its client component, styles, and the server-side health route.
+- `apps/web/app` contains the status and protected account pages, styles, health routes, and the fixed auth proxy. `apps/web/e2e` contains synthetic browser scenarios.
 - `compose.yaml` defines development services, `compose.test.yaml` defines disposable database tests, and `.github/workflows/ci.yml` defines verification jobs.
 - `docs` contains the design documents and ADRs.
 

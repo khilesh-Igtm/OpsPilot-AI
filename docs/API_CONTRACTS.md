@@ -10,15 +10,24 @@ FastAPI `GET /ready` performs a bounded PostgreSQL `SELECT 1`. It returns HTTP 2
 
 Next.js `GET /api/ready` validates the upstream response and also reports proxy deadline expiry as a timeout. Both direct probes and both same-origin proxies send `Cache-Control: no-store`. The users repository has no public routes.
 
+## Phase 1.3.2
+
+The browser and FastAPI use these same-origin auth paths. Every auth response uses no-store. The callback redirects to the configured frontend with a fixed destination and a coarse error on failure.
+
+| Method | Route | Result |
+|---|---|---|
+| GET | `/api/auth/google/login` | 303 to Google and a ten-minute browser binding cookie |
+| GET | `/api/auth/google/callback` | 303 to `/account` or `/?auth=denied\|invalid\|unavailable` |
+| GET | `/api/auth/me` | 200 with `user: {id, email, display_name}` and `csrf_token`, 401 if the session is invalid |
+| POST | `/api/auth/logout` | 204 with cookie removal, 403 for rejected Origin or CSRF proof |
+
+When the session is valid, logout requires the configured frontend Origin and `X-CSRF-Token` from `/me`. Logout from the configured Origin is idempotent after session revocation. Database failure can return 503. These implemented routes supersede the provisional login and identity paths below.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.
 | Method | Route | Result |
 |---|---|---|
-| GET | /auth/google | redirect to login consent |
-| GET | /auth/callback | validate OAuth callback; establish session |
-| POST | /auth/logout | 204 revoke session |
-| GET | /users/me | 200 identity |
 | GET | /connections | 200 sanitized connections |
 | GET | /connections/google/authorize | redirect to integration consent |
 | GET | /connections/google/callback | validate integration state and bind grant to signed-in owner |

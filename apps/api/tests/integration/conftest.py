@@ -79,11 +79,13 @@ async def database(
 
     try:
         async with database.engine.begin() as connection:
+            await connection.execute(text("DELETE FROM oauth_transactions"))
             await connection.execute(text("DELETE FROM users"))
         yield database
     finally:
         try:
             async with database.engine.begin() as connection:
+                await connection.execute(text("DELETE FROM oauth_transactions"))
                 await connection.execute(text("DELETE FROM users"))
         finally:
             await database.engine.dispose()

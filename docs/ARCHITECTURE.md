@@ -2,7 +2,7 @@
 ## Components
 OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
 
-Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Later authentication milestones add Google OIDC and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
+Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Phase 1.3.2 adds Google OIDC and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
 
 Each configured API process creates one SQLAlchemy engine during lifespan startup. The engine establishes connections on demand and owns the pool. A request or concurrent task takes its own session. Services and units of work own transactions, and session cleanup rolls back pending work. The process disposes its engine on shutdown. The browser independently calls the same-origin `/api/health` and `/api/ready` proxies. FastAPI probes PostgreSQL with a bounded `SELECT 1`. Schema checks run through Alembic.
 
@@ -20,6 +20,10 @@ flowchart TD
  T --> E[Gmail and Calendar]
  G --> P
 ```
+## Authentication lifecycle
+
+Phase 1.3.2 introduces Google OIDC and opaque PostgreSQL sessions. A same-origin Next.js proxy allows only four fixed auth routes. FastAPI commits a browser-bound login transaction before redirecting to Google. On callback it atomically consumes the transaction, exchanges the code with PKCE, and verifies the Google ID token. A separate transaction provisions by verified subject, revokes the incoming application session, and creates a replacement. The account page checks identity server-side before rendering personalized content. Logout enforces Origin and a session-bound CSRF proof.
+
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 
