@@ -10,6 +10,7 @@ from uuid import UUID
 from app.adapters.google_oidc import GoogleOIDC, InvalidIdentity
 from app.core.settings import Settings
 from app.db.database import Database
+from app.db.ownership import OwnerScope
 from app.models import LoginSession, OAuthTransaction, User
 from app.repositories.auth import AuthRepository
 from app.repositories.users import UserRepository
@@ -122,45 +123,45 @@ class AuthService:
         if revoked:
             logger.info("session_revoked")
 
-    async def list_sessions(self, user_id: UUID) -> list[LoginSession]:
+    async def list_sessions(self, scope: OwnerScope) -> list[LoginSession]:
         now = utc_now()
         async with self.database.sessions() as session:
-            return await AuthRepository(session).list_active(user_id, now, now - self.idle_timeout)
+            return await AuthRepository(session).list_active(scope, now, now - self.idle_timeout)
 
-    async def record_activity(self, current: LoginSession) -> None:
+    async def record_activity(self, scope: OwnerScope, current: LoginSession) -> None:
         if utc_now() - current.last_activity_at < self.activity_interval:
             return
         async with self.database.sessions.begin() as session:
             repository = AuthRepository(session)
             # Read the clock after waiting for competing session writers.
-            await repository.lock_session(current.id, current.user_id)
+            await repository.lock_session(current.id, scope)
             now = utc_now()
             await repository.touch(
                 current.id,
-                current.user_id,
+                scope,
                 now,
                 now - self.idle_timeout,
                 now - self.activity_interval,
             )
 
-    async def revoke_session(self, user_id: UUID, session_id: UUID) -> bool:
+    async def revoke_session(self, scope: OwnerScope, session_id: UUID) -> bool:
         async with self.database.sessions.begin() as session:
             found, changed = await AuthRepository(session).revoke_owned(
-                user_id, session_id, utc_now()
+                scope, session_id, utc_now()
             )
         if changed:
             logger.info("session_revoked")
         return found
 
-    async def logout_all(self, user_id: UUID, token: str) -> bool:
+    async def logout_all(self, scope: OwnerScope, token: str) -> bool:
         async with self.database.sessions.begin() as session:
             repository = AuthRepository(session)
             # The login upsert holds this same user row until the new session commits.
-            await repository.lock_user(user_id)
+            await repository.lock_user(scope)
             now = utc_now()
             current = await repository.current_user(token_hash(token), now, now - self.idle_timeout)
-            if current is None or current[0].id != user_id:
+            if current is None or current[0].id != scope.user_id:
                 return False
-            await repository.revoke_all(user_id, now)
+            await repository.revoke_all(scope, now)
         logger.info("session_logout_all")
         return True

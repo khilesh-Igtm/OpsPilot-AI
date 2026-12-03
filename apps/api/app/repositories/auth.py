@@ -5,6 +5,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.db.ownership import OwnerScope
 from app.models import LoginSession, OAuthTransaction, User
 
 
@@ -67,37 +68,37 @@ class AuthRepository:
         self.session.add(session)
 
     async def list_active(
-        self, user_id: UUID, now: datetime, idle_cutoff: datetime
+        self, scope: OwnerScope, now: datetime, idle_cutoff: datetime
     ) -> list[LoginSession]:
         return list(
             await self.session.scalars(
                 select(LoginSession)
-                .where(LoginSession.user_id == user_id, *active_session(now, idle_cutoff))
+                .where(scope.owns(LoginSession.user_id), *active_session(now, idle_cutoff))
                 .order_by(LoginSession.created_at.desc(), LoginSession.id)
             )
         )
 
-    async def lock_session(self, session_id: UUID, user_id: UUID) -> None:
+    async def lock_session(self, session_id: UUID, scope: OwnerScope) -> None:
         await self.session.scalar(
             select(LoginSession.id)
-            .where(LoginSession.id == session_id, LoginSession.user_id == user_id)
+            .where(LoginSession.id == session_id, scope.owns(LoginSession.user_id))
             .with_for_update()
         )
 
     async def touch(
         self,
         session_id: UUID,
-        user_id: UUID,
+        scope: OwnerScope,
         now: datetime,
         idle_cutoff: datetime,
         write_cutoff: datetime,
     ) -> bool:
-        active_owner = select(User.id).where(User.id == user_id, User.is_active.is_(True)).exists()
+        active_owner = select(User.id).where(scope.owns(User.id), User.is_active.is_(True)).exists()
         result = await self.session.scalars(
             update(LoginSession)
             .where(
                 LoginSession.id == session_id,
-                LoginSession.user_id == user_id,
+                scope.owns(LoginSession.user_id),
                 LoginSession.last_activity_at <= write_cutoff,
                 *active_session(now, idle_cutoff),
                 active_owner,
@@ -108,9 +109,9 @@ class AuthRepository:
         return result.one_or_none() is not None
 
     async def revoke_owned(
-        self, user_id: UUID, session_id: UUID, now: datetime
+        self, scope: OwnerScope, session_id: UUID, now: datetime
     ) -> tuple[bool, bool]:
-        owned = (LoginSession.user_id == user_id, LoginSession.id == session_id)
+        owned = (scope.owns(LoginSession.user_id), LoginSession.id == session_id)
         updated = await self.session.scalars(
             update(LoginSession)
             .where(*owned, LoginSession.revoked_at.is_(None))
@@ -122,12 +123,12 @@ class AuthRepository:
         found = await self.session.scalar(select(LoginSession.id).where(*owned))
         return found is not None, False
 
-    async def lock_user(self, user_id: UUID) -> None:
-        await self.session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    async def lock_user(self, scope: OwnerScope) -> None:
+        await self.session.scalar(select(User.id).where(scope.owns(User.id)).with_for_update())
 
-    async def revoke_all(self, user_id: UUID, now: datetime) -> None:
+    async def revoke_all(self, scope: OwnerScope, now: datetime) -> None:
         await self.session.execute(
             update(LoginSession)
-            .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+            .where(scope.owns(LoginSession.user_id), LoginSession.revoked_at.is_(None))
             .values(revoked_at=now)
         )

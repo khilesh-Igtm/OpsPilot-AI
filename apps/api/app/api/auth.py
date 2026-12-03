@@ -1,27 +1,39 @@
-from dataclasses import dataclass, field
 from datetime import datetime
-from hmac import compare_digest
-from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.google_oidc import (
     GOOGLE_ISSUERS,
-    GoogleOIDC,
     InvalidIdentity,
     ProviderUnavailable,
 )
+from app.api.authentication import (
+    PRIVATE,
+    CurrentUser,
+    auth_service,
+    clear_cookie,
+    cookie_name,
+    settings_for,
+    unauthorized,
+    unavailable,
+)
+from app.api.authorization import (
+    CurrentOwner,
+    OwnerMutation,
+    has_csrf_proof,
+    invalid_csrf,
+    parse_resource_id,
+    require_origin,
+    resource_not_found,
+)
 from app.core.settings import Settings
-from app.db.database import get_database
-from app.models import LoginSession, User
-from app.services.auth import FLOW_TTL_SECONDS, AuthService, csrf_token, valid_token
+from app.services.auth import FLOW_TTL_SECONDS, csrf_token, valid_token
 
 router = APIRouter(prefix="/api/auth")
-PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
 class PublicUser(BaseModel):
@@ -43,95 +55,8 @@ class PublicSession(BaseModel):
     current: bool
 
 
-@dataclass(frozen=True, slots=True)
-class Authenticated:
-    user: User
-    session: LoginSession = field(repr=False)
-    token: str = field(repr=False)
-
-
-def settings_for(request: Request) -> Settings:
-    return cast(Settings, request.app.state.settings)
-
-
-def auth_service(request: Request) -> AuthService:
-    provider = cast(GoogleOIDC | None, request.app.state.google)
-    database = get_database(request)
-    if provider is None or database is None:
-        raise unavailable()
-    return AuthService(database, provider, settings_for(request))
-
-
-def unavailable() -> HTTPException:
-    return HTTPException(503, "Authentication unavailable", headers=PRIVATE)
-
-
-def unauthorized() -> HTTPException:
-    return HTTPException(401, "Sign in required", headers=PRIVATE)
-
-
-def cookie_name(settings: Settings, purpose: str) -> str:
-    prefix = "__Host-" if settings.session_cookie_secure else ""
-    return f"{prefix}opspilot_{purpose}"
-
-
-def clear_cookie(response: Response, settings: Settings, purpose: str) -> None:
-    response.delete_cookie(
-        cookie_name(settings, purpose),
-        secure=settings.session_cookie_secure,
-        httponly=True,
-        samesite="lax",
-    )
-
-
 def redirect(settings: Settings, path: str) -> RedirectResponse:
     return RedirectResponse(settings.frontend_url + path, status_code=303, headers=PRIVATE)
-
-
-async def current_user(request: Request) -> Authenticated:
-    settings = settings_for(request)
-    token = request.cookies.get(cookie_name(settings, "session"), "")
-    if not valid_token(token):
-        raise unauthorized()
-    try:
-        identity = await auth_service(request).current_user(token)
-    except SQLAlchemyError:
-        raise unavailable() from None
-    if identity is None:
-        raise unauthorized()
-    user, session = identity
-    return Authenticated(user, session, token)
-
-
-CurrentUser = Annotated[Authenticated, Depends(current_user)]
-
-
-def require_origin(request: Request) -> None:
-    if request.headers.getlist("origin") != [settings_for(request).frontend_url]:
-        raise HTTPException(403, "Forbidden origin", headers=PRIVATE)
-
-
-def has_csrf_proof(request: Request, token: str) -> bool:
-    proofs = request.headers.getlist("x-csrf-token")
-    return (
-        len(proofs) == 1
-        and len(proofs[0]) == 64
-        and compare_digest(proofs[0].encode(), csrf_token(token).encode())
-    )
-
-
-def invalid_csrf() -> HTTPException:
-    return HTTPException(403, "Invalid CSRF token", headers=PRIVATE)
-
-
-def session_mutation(request: Request, authenticated: CurrentUser) -> Authenticated:
-    require_origin(request)
-    if not has_csrf_proof(request, authenticated.token):
-        raise invalid_csrf()
-    return authenticated
-
-
-SessionMutation = Annotated[Authenticated, Depends(session_mutation)]
 
 
 def cleared_session_response(request: Request) -> Response:
@@ -242,11 +167,11 @@ async def logout(request: Request) -> Response:
 
 @router.get("/sessions")
 async def sessions(
-    request: Request, response: Response, authenticated: CurrentUser
+    request: Request, response: Response, owner: CurrentOwner
 ) -> list[PublicSession]:
     response.headers.update(PRIVATE)
     try:
-        rows = await auth_service(request).list_sessions(authenticated.user.id)
+        rows = await auth_service(request).list_sessions(owner.scope)
     except SQLAlchemyError:
         raise unavailable() from None
     return [
@@ -255,35 +180,30 @@ async def sessions(
             created_at=row.created_at,
             last_activity_at=row.last_activity_at,
             expires_at=row.expires_at,
-            current=row.id == authenticated.session.id,
+            current=row.id == owner.principal.session.id,
         )
         for row in rows
     ]
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
-async def revoke_session(
-    request: Request, session_id: str, authenticated: SessionMutation
-) -> Response:
+async def revoke_session(request: Request, session_id: str, owner: OwnerMutation) -> Response:
+    target = parse_resource_id(session_id, "Session")
     try:
-        target = UUID(session_id)
-    except ValueError:
-        raise HTTPException(404, "Session not found", headers=PRIVATE) from None
-    try:
-        found = await auth_service(request).revoke_session(authenticated.user.id, target)
+        found = await auth_service(request).revoke_session(owner.scope, target)
     except SQLAlchemyError:
         raise unavailable() from None
     if not found:
-        raise HTTPException(404, "Session not found", headers=PRIVATE)
-    if target == authenticated.session.id:
+        raise resource_not_found("Session")
+    if target == owner.principal.session.id:
         return cleared_session_response(request)
     return Response(status_code=204, headers=PRIVATE)
 
 
 @router.post("/logout-all", status_code=204)
-async def logout_all(request: Request, authenticated: SessionMutation) -> Response:
+async def logout_all(request: Request, owner: OwnerMutation) -> Response:
     try:
-        revoked = await auth_service(request).logout_all(authenticated.user.id, authenticated.token)
+        revoked = await auth_service(request).logout_all(owner.scope, owner.principal.token)
     except SQLAlchemyError:
         raise unavailable() from None
     if not revoked:
@@ -292,9 +212,9 @@ async def logout_all(request: Request, authenticated: SessionMutation) -> Respon
 
 
 @router.post("/activity", status_code=204)
-async def activity(request: Request, authenticated: SessionMutation) -> Response:
+async def activity(request: Request, owner: OwnerMutation) -> Response:
     try:
-        await auth_service(request).record_activity(authenticated.session)
+        await auth_service(request).record_activity(owner.scope, owner.principal.session)
     except SQLAlchemyError:
         raise unavailable() from None
     return Response(status_code=204, headers=PRIVATE)

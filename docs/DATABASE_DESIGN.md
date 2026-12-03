@@ -39,6 +39,12 @@ Revision `0003_session_activity` adds required, indexed `sessions.last_activity_
 
 Absolute and idle expiry are strict. A session whose deadline equals the evaluation time is already expired. The cleanup command removes up to one batch of sessions whose absolute expiry, idle expiry, or revocation reached the retention cutoff, and one batch of expired OAuth transactions. Its candidate locks use SKIP LOCKED to avoid waiting on rows being changed by another transaction.
 
+## Resource ownership
+
+The existing `sessions.user_id` is required, indexed and references `users.id` with cascading deletion. The authorization milestone adds no schema revision. The session repository uses `OwnerScope.owns()` in SELECTs, locks, and UPDATEs.
+
+For future Gmail, workflow and agent resources, persist a required owner relationship backed by a foreign key and index for ownership lookups, or derive ownership from a required parent relationship. Stamp the owner from the validated scope on creation. For child creation, validate the parent with a scoped lookup and a lock that stabilizes the relationship, or insert from a scoped parent SELECT in one statement. Scope detail reads and listings before applying pagination. Place identity and ownership in the same UPDATE or DELETE, using a scoped join or EXISTS against the owning parent when necessary. For ownership derived from a mutable parent, coordinate locking and revalidation with ownership changes. Use explicit writable-field schemas and return only approved public fields. Add PostgreSQL isolation tests per resource as it ships.
+
 ## Provisional later tables
 
 All identifiers are UUID unless otherwise justified. Use timezone-aware timestamps and enforce constraints through migrations.

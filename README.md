@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.3 adds inactivity expiry and session management to the protected account page.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.4 centralizes backend authorization and resource ownership for the protected account and session APIs.
 
 ## Prerequisites
 

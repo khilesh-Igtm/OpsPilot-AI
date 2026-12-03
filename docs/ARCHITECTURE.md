@@ -26,6 +26,12 @@ Phase 1.3.2 introduces Google OIDC and opaque PostgreSQL sessions. A same-origin
 
 Phase 1.3.3 adds centralized idle expiry, session listing and revocation, and explicit activity recording. FastAPI loads the user and session together, verifying active ownership and both deadlines. The account UI lists sessions once on load and records genuine visible interactions without polling. Writes recheck session state after locking. Login and logout-all serialize on the account row. A standalone batch command handles retention. See [ADR 0011](adr/0011-session-lifecycle.md).
 
+## Authorization and ownership
+
+FastAPI resolves `CurrentUser` using the opaque cookie and checks its database record, deadlines, revocation and active user. `CurrentOwner` derives a typed `OwnerScope` from that identity. `OwnerMutation` also checks the configured browser Origin and the session-bound CSRF proof. The router passes the scope to the service, which controls transactions and delegates predicates to the repository.
+
+Owned queries include the scope in SQL. Mutations combine target identity and ownership in the same statement. Session creation uses the verified Google account resolved by the OAuth transaction. Next.js serves same-origin routes and account-page redirects for usability, while FastAPI makes the access decision for every protected request.
+
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 

@@ -17,6 +17,12 @@ Logout requires an exact Origin and session-derived CSRF proof. CSRF protects ag
 
 Require an active user, unrevoked session, and unexpired absolute and inactivity deadlines before returning account data. Mutations check the exact Origin and the session-bound proof. Session activity can be advanced only after authenticated interaction and only if the row is still valid. Public session lists contain timestamps, a session UUID, and a current-session flag. Security events record actions or cleanup counts without session identifiers or credentials. Revocation blocks later authentication checks and cannot cancel work already authorized.
 
+## Authorization checks
+
+Use `CurrentUser` for identity-only protected routes, `CurrentOwner` for owned reads, and `OwnerMutation` for authenticated browser mutations. Resource identifiers are selectors. Ignore caller assertions in headers and query parameters and reject ownership or role fields in writable schemas. Preserve scoped mutations and uniform `404` responses for missing or foreign objects. When authorization storage fails, return a generic `503` and stop processing the request.
+
+Future Gmail, workflow and agent operations must enforce the same account scope on internal IDs, nested relationships and provider credential lookups. Resolve the owned connection before calling a provider, and recheck ownership and any required action approval at the write boundary. Untrusted tool arguments, provider IDs and LLM output carry no authority. An account disabled, deleted, or revoked after a request has passed authentication is rejected on the next authentication check. Work requiring a tighter guarantee must revalidate under the applicable lock or transaction.
+
 ## Workspace data and model processing
 
 Google's [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools/) is [scheduled to take effect February 1, 2027](https://developers.google.com/workspace/guides/quota-usage-tiers). Covered agentic access must use Google's approved Workspace tool interface. Evaluate the hosted Gmail and Calendar MCP servers first. Validate minimum scopes, consent verification, assessment obligations, provider approval behavior, prompt-injection controls and retention before real data use. Google documents that [Gmail read scope is restricted](https://developers.google.com/workspace/gmail/api/auth/scopes).

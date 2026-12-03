@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.settings import Settings
 from app.db.database import Database
+from app.db.ownership import OwnerScope
 from app.main import app, lifespan
 from app.models import LoginSession, User
 from app.repositories.auth import AuthRepository
@@ -391,9 +392,9 @@ async def test_activity_waiting_for_revocation_cannot_resurrect_session(
     attempted_lock = asyncio.Event()
     original = AuthRepository.lock_session
 
-    async def signal_lock(repo: AuthRepository, session_id: UUID, user_id: UUID) -> None:
+    async def signal_lock(repo: AuthRepository, session_id: UUID, scope: OwnerScope) -> None:
         attempted_lock.set()
-        await original(repo, session_id, user_id)
+        await original(repo, session_id, scope)
 
     monkeypatch.setattr(AuthRepository, "lock_session", signal_lock)
     async with asyncio.timeout(10):
@@ -427,10 +428,10 @@ async def test_concurrent_login_and_logout_all_ordering(
         lock_user = AuthRepository.lock_user
         upsert = UserRepository.upsert_google
 
-        async def observed_lock(repo: AuthRepository, user_id: UUID) -> None:
+        async def observed_lock(repo: AuthRepository, scope: OwnerScope) -> None:
             if first == "login":
                 second_attempted.set()
-            await lock_user(repo, user_id)
+            await lock_user(repo, scope)
             if first == "logout":
                 first_locked.set()
                 await release.wait()
@@ -473,8 +474,8 @@ async def test_logout_all_rolls_back_when_database_operation_fails(
     headers = await mutation_headers(client)
     original = AuthRepository.revoke_all
 
-    async def fail(repo: AuthRepository, user_id: UUID, now: datetime) -> None:
-        await original(repo, user_id, now)
+    async def fail(repo: AuthRepository, scope: OwnerScope, now: datetime) -> None:
+        await original(repo, scope, now)
         raise SQLAlchemyError("private-synthetic-error")
 
     monkeypatch.setattr(AuthRepository, "revoke_all", fail)

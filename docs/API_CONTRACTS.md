@@ -36,6 +36,18 @@ All endpoints below require an active session. Session reads are passive. Mutati
 
 Expired, invalid, and revoked sessions receive 401. Invalid Origin or CSRF proof receives 403. Missing, malformed, and foreign session IDs have the same 404 response. Service failure can return 503. The established `/me` JSON and idempotent `/logout` contracts are preserved. Responses use no-store and session lists omit token hashes and credentials.
 
+## Phase 1.3.4
+
+| Access | Routes |
+|---|---|
+| Public | `GET /health`, `GET /ready`, Google login and callback, FastAPI documentation and OpenAPI routes |
+| Origin-checked, idempotent | `POST /api/auth/logout`. An active session also requires its CSRF proof. |
+| Authenticated | `GET /api/auth/me` |
+| Owner-scoped | `GET /api/auth/sessions` |
+| Owner-scoped and mutation-checked | `DELETE /api/auth/sessions/{session_id}`, `POST /api/auth/logout-all`, `POST /api/auth/activity` |
+
+FastAPI enforces these policies on direct requests and through the Next.js proxy. The proxy forwards only cookies, Origin and CSRF proof as request headers. A missing, invalid, expired or revoked session or an inactive or deleted account receives `401`. An authenticated mutation with a rejected Origin or CSRF proof receives `403`. Foreign, unknown or malformed session UUIDs receive `404`. The API and proxy both accept hyphenated UUIDs with either hex case. Malformed paths rejected by the proxy receive its generic `404`. Authentication storage errors produce a sanitized `503` and auth responses are non-cacheable.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

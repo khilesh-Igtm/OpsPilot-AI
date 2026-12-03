@@ -61,3 +61,39 @@ test("returns to sign-in when the session expires after the account loads", asyn
   await page.keyboard.press("Tab");
   await expect(page).toHaveURL("/");
 });
+
+test("same-origin proxy forwards authorization results and drops identity assertions", async ({ page }) => {
+  const foreign = "00000000-0000-4000-8000-000000000003";
+  const forged = {
+    "X-User-Id": foreign,
+    "X-Forwarded-User": foreign,
+    "X-Role": "synthetic-role",
+    Authorization: "Bearer synthetic-identity",
+  };
+  const sessions = "/api/auth/sessions";
+  const anonymous = await page.request.get(sessions, { headers: forged });
+  expect(anonymous.status()).toBe(401);
+  expect(anonymous.headers()["cache-control"]).toBe("no-store");
+  expect((await page.request.post(sessions)).status()).toBe(405);
+  const malformed = await page.request.delete(`${sessions}/${foreign.replaceAll("-", "")}`);
+  expect(malformed.status()).toBe(404);
+  expect(await malformed.json()).toEqual({ detail: "Not found" });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page).toHaveURL("/account");
+  const me = await page.request.get("/api/auth/me", { headers: forged });
+  expect(me.status()).toBe(200);
+  const identity = await me.json();
+  expect(identity.user.email).toBe("browser@example.test");
+
+  const target = `${sessions}/${foreign}`;
+  const origin = new URL(page.url()).origin;
+  expect((await page.request.delete(target, { headers: { Origin: origin } })).status()).toBe(403);
+  const denied = await page.request.delete(target, {
+    headers: { ...forged, Origin: origin, "X-CSRF-Token": identity.csrf_token },
+  });
+  expect(denied.status()).toBe(404);
+  expect(await denied.json()).toEqual({ detail: "Session not found" });
+  expect(denied.headers()["cache-control"]).toBe("no-store");
+});

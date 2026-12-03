@@ -7,6 +7,7 @@ const flow = "opspilot_oauth=synthetic-flow";
 const cookieFlags = "; Path=/; HttpOnly; SameSite=Lax";
 const currentId = "00000000-0000-4000-8000-000000000001";
 const otherId = "00000000-0000-4000-8000-000000000002";
+const foreignId = "00000000-0000-4000-8000-000000000003";
 const dates = {
   created_at: "2026-01-01T00:00:00Z",
   last_activity_at: "2026-01-01T01:00:00Z",
@@ -24,6 +25,10 @@ createServer((request, response) => {
   const json = (status, value) => {
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   };
+  const identityHeaders = ["x-user-id", "x-forwarded-user", "x-role", "authorization"];
+  if (url.pathname.startsWith("/api/auth/") && identityHeaders.some((name) => name in request.headers)) {
+    return json(400, { detail: "Unexpected identity header" });
+  }
 
   switch (url.pathname) {
     case "/health":
@@ -56,6 +61,10 @@ createServer((request, response) => {
       if (!canMutate) return json(403, { detail: "Forbidden" });
       otherActive = false;
       return response.writeHead(204).end();
+    case `/api/auth/sessions/${foreignId}`:
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      return json(404, { detail: "Session not found" });
     case "/api/auth/activity":
       if (!signedIn) return json(401, { detail: "Sign in required" });
       if (!canMutate) return json(403, { detail: "Forbidden" });
