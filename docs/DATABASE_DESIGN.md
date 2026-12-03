@@ -33,6 +33,12 @@ Revision `0002_auth_sessions` adds two tables. All times are timezone-aware.
 
 Browser session tokens, authorization codes, and Google tokens are absent from these tables. The short-lived PKCE verifier is server-side and removed on consumption or expiry cleanup. Both tables are removed on downgrade to revision 0001, which preserves existing users.
 
+## Implemented in Phase 1.3.3
+
+Revision `0003_session_activity` adds required, indexed `sessions.last_activity_at` as `timestamptz`. It backfills from `created_at` and constrains activity to the half-open interval from creation through absolute expiry. Existing rows and deadlines are preserved. Downgrade removes the activity field, its constraint and index.
+
+Absolute and idle expiry are strict. A session whose deadline equals the evaluation time is already expired. The cleanup command removes up to one batch of sessions whose absolute expiry, idle expiry, or revocation reached the retention cutoff, and one batch of expired OAuth transactions. Its candidate locks use SKIP LOCKED to avoid waiting on rows being changed by another transaction.
+
 ## Provisional later tables
 
 All identifiers are UUID unless otherwise justified. Use timezone-aware timestamps and enforce constraints through migrations.

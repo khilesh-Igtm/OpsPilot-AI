@@ -46,11 +46,22 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     frontend_url: str = "http://127.0.0.1:3000"
     session_ttl_seconds: int = Field(default=604800, ge=60, le=2592000)
+    session_idle_timeout_seconds: int = Field(default=86400, ge=2, le=2592000)
+    session_activity_interval_seconds: int = Field(default=300, ge=1, le=86400)
+    session_retention_seconds: int = Field(default=2592000, ge=0, le=31536000)
     session_cookie_secure: bool = True
     auth_local_development: bool = False
 
     @model_validator(mode="after")
     def validate_auth(self) -> "Settings":
+        if not (
+            self.session_activity_interval_seconds
+            < self.session_idle_timeout_seconds
+            <= self.session_ttl_seconds
+        ):
+            raise ValueError(
+                "Session activity interval must be below idle timeout, at or below TTL"
+            )
         origin = urlsplit(self.frontend_url)
         if (
             origin.scheme not in {"http", "https"}

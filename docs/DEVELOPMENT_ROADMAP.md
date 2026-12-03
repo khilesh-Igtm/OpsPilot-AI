@@ -3,6 +3,7 @@
 1.2 Bootstrap frontend and API, local PostgreSQL via Compose, environment examples, formatting, lint and CI smoke tests. Verify fresh clone instructions.
 1.3.1 Database foundation: async PostgreSQL access, the users table, explicit Alembic migrations, and connectivity readiness.
 1.3.2 Google OIDC login, opaque server-side sessions, and a protected account page. Keep integration consent separate.
+1.3.3 Idle expiry, session visibility and revocation, and bounded authentication cleanup.
 2. Agent core: model adapter, typed tool registry, mock tools, durable checkpoints, run events, approval lifecycle. Test failures before real integrations.
 3. Gmail/Calendar integrations: evaluate hosted Google Workspace MCP first, confirm transport and data handling, then implement narrow scopes, reads, previews, approved writes, and uncertain result handling. Use synthetic tests until provider requirements are verified.
 4. Voice UX, dashboard, execution history, usability and end-to-end tests.

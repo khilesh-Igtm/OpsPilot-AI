@@ -2,16 +2,24 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from hmac import digest
+from logging import getLogger
 from re import fullmatch
 from secrets import token_urlsafe
+from uuid import UUID
 
 from app.adapters.google_oidc import GoogleOIDC, InvalidIdentity
+from app.core.settings import Settings
 from app.db.database import Database
 from app.models import LoginSession, OAuthTransaction, User
 from app.repositories.auth import AuthRepository
 from app.repositories.users import UserRepository
 
 FLOW_TTL_SECONDS = 600
+logger = getLogger("opspilot.auth")
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def token_hash(token: str) -> str:
@@ -19,7 +27,11 @@ def token_hash(token: str) -> str:
 
 
 def valid_token(value: str | None) -> bool:
-    return value is not None and fullmatch(r"[A-Za-z0-9_-]{43}", value) is not None
+    return (
+        value is not None
+        and len(value) == 43
+        and fullmatch(r"[A-Za-z0-9_-]{43}", value) is not None
+    )
 
 
 def csrf_token(token: str) -> str:
@@ -39,9 +51,11 @@ class IssuedSession:
 
 
 class AuthService:
-    def __init__(self, database: Database, provider: GoogleOIDC) -> None:
+    def __init__(self, database: Database, provider: GoogleOIDC, settings: Settings) -> None:
         self.database = database
         self.provider = provider
+        self.idle_timeout = timedelta(seconds=settings.session_idle_timeout_seconds)
+        self.activity_interval = timedelta(seconds=settings.session_activity_interval_seconds)
 
     async def start(self) -> OAuthStart:
         state, browser, nonce, verifier = (token_urlsafe(32) for _ in range(4))
@@ -55,7 +69,7 @@ class AuthService:
             expires_at=now + timedelta(seconds=FLOW_TTL_SECONDS),
         )
         async with self.database.sessions.begin() as session:
-            await AuthRepository(session).start(flow, now)
+            AuthRepository(session).start(flow)
         return OAuthStart(url, browser)
 
     async def consume(self, state: str, browser: str) -> OAuthTransaction | None:
@@ -71,29 +85,82 @@ class AuthService:
     ) -> IssuedSession:
         identity = await self.provider.authenticate(code, flow.nonce, flow.verifier)
         token = token_urlsafe(32)
+        rotated = False
         async with self.database.sessions.begin() as session:
             user = await UserRepository(session).upsert_google(identity.subject, identity.profile)
             if user is None:
                 raise InvalidIdentity
-            now = datetime.now(UTC).replace(microsecond=0)
+            now = utc_now().replace(microsecond=0)
             expires = now + timedelta(seconds=ttl)
             repository = AuthRepository(session)
             if valid_token(previous):
-                await repository.revoke(token_hash(previous), now)
+                rotated = await repository.revoke(token_hash(previous), now)
             repository.add_session(
                 LoginSession(
                     user_id=user.id,
                     token_hash=token_hash(token),
                     created_at=now,
+                    last_activity_at=now,
                     expires_at=expires,
                 )
             )
+        if rotated:
+            logger.info("session_rotated")
+        logger.info("session_created")
         return IssuedSession(token, expires)
 
-    async def current_user(self, token: str) -> User | None:
+    async def current_user(self, token: str) -> tuple[User, LoginSession] | None:
+        now = utc_now()
         async with self.database.sessions() as session:
-            return await AuthRepository(session).current_user(token_hash(token), datetime.now(UTC))
+            return await AuthRepository(session).current_user(
+                token_hash(token), now, now - self.idle_timeout
+            )
 
     async def logout(self, token: str) -> None:
         async with self.database.sessions.begin() as session:
-            await AuthRepository(session).revoke(token_hash(token), datetime.now(UTC))
+            revoked = await AuthRepository(session).revoke(token_hash(token), utc_now())
+        if revoked:
+            logger.info("session_revoked")
+
+    async def list_sessions(self, user_id: UUID) -> list[LoginSession]:
+        now = utc_now()
+        async with self.database.sessions() as session:
+            return await AuthRepository(session).list_active(user_id, now, now - self.idle_timeout)
+
+    async def record_activity(self, current: LoginSession) -> None:
+        if utc_now() - current.last_activity_at < self.activity_interval:
+            return
+        async with self.database.sessions.begin() as session:
+            repository = AuthRepository(session)
+            # Read the clock after waiting for competing session writers.
+            await repository.lock_session(current.id, current.user_id)
+            now = utc_now()
+            await repository.touch(
+                current.id,
+                current.user_id,
+                now,
+                now - self.idle_timeout,
+                now - self.activity_interval,
+            )
+
+    async def revoke_session(self, user_id: UUID, session_id: UUID) -> bool:
+        async with self.database.sessions.begin() as session:
+            found, changed = await AuthRepository(session).revoke_owned(
+                user_id, session_id, utc_now()
+            )
+        if changed:
+            logger.info("session_revoked")
+        return found
+
+    async def logout_all(self, user_id: UUID, token: str) -> bool:
+        async with self.database.sessions.begin() as session:
+            repository = AuthRepository(session)
+            # The login upsert holds this same user row until the new session commits.
+            await repository.lock_user(user_id)
+            now = utc_now()
+            current = await repository.current_user(token_hash(token), now, now - self.idle_timeout)
+            if current is None or current[0].id != user_id:
+                return False
+            await repository.revoke_all(user_id, now)
+        logger.info("session_logout_all")
+        return True

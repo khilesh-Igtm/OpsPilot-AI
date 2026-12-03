@@ -64,3 +64,17 @@ def test_unconfigured_login_and_unauthenticated_me() -> None:
         response = client.get("/api/auth/me")
         assert response.status_code == 401
         assert response.headers["cache-control"] == "no-store"
+
+
+def test_session_defaults_and_invalid_policy_combinations() -> None:
+    settings = Settings()
+    assert settings.session_ttl_seconds == 604800
+    assert settings.session_idle_timeout_seconds == 86400
+    assert settings.session_activity_interval_seconds == 300
+    assert settings.session_retention_seconds == 2592000
+    with pytest.raises(ValidationError):
+        Settings(session_ttl_seconds=3600)
+    with pytest.raises(ValidationError):
+        Settings(session_idle_timeout_seconds=300, session_activity_interval_seconds=300)
+    with pytest.raises(ValidationError):
+        Settings(session_retention_seconds=-1)

@@ -23,6 +23,19 @@ The browser and FastAPI use these same-origin auth paths. Every auth response us
 
 When the session is valid, logout requires the configured frontend Origin and `X-CSRF-Token` from `/me`. Logout from the configured Origin is idempotent after session revocation. Database failure can return 503. These implemented routes supersede the provisional login and identity paths below.
 
+## Phase 1.3.3
+
+All endpoints below require an active session. Session reads are passive. Mutations also require the exact configured Origin and the session-bound `X-CSRF-Token` returned by `/me`.
+
+| Method | Route | Result |
+|---|---|---|
+| GET | `/api/auth/sessions` | 200 array of owned active sessions with `id`, `created_at`, `last_activity_at`, `expires_at`, and `current`. |
+| DELETE | `/api/auth/sessions/{session_id}` | 204 for an owned session, including an already-revoked row if the caller still has a valid session. Clears the current cookie when revoking the caller. |
+| POST | `/api/auth/logout-all` | 204 revoking all of the caller's sessions and clearing the cookie. A revoked caller receives 401 on retry. |
+| POST | `/api/auth/activity` | 204 for authenticated interaction. Writes are throttled and absolute expiry stays fixed. |
+
+Expired, invalid, and revoked sessions receive 401. Invalid Origin or CSRF proof receives 403. Missing, malformed, and foreign session IDs have the same 404 response. Service failure can return 503. The established `/me` JSON and idempotent `/logout` contracts are preserved. Responses use no-store and session lists omit token hashes and credentials.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

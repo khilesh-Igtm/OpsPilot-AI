@@ -5,14 +5,17 @@ from datetime import UTC, datetime
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
-        return json.dumps(
-            {
-                "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
-                "level": record.levelname,
-                "logger": record.name,
-                "event": record.getMessage(),
-            }
-        )
+        payload: dict[str, object] = {
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "event": record.getMessage(),
+        }
+        for key in ("sessions_deleted", "oauth_transactions_deleted"):
+            value = getattr(record, key, None)
+            if isinstance(value, int):
+                payload[key] = value
+        return json.dumps(payload)
 
 
 def configure_logging(level: str) -> logging.Logger:

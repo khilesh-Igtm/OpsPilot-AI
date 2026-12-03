@@ -22,7 +22,9 @@ flowchart TD
 ```
 ## Authentication lifecycle
 
-Phase 1.3.2 introduces Google OIDC and opaque PostgreSQL sessions. A same-origin Next.js proxy allows only four fixed auth routes. FastAPI commits a browser-bound login transaction before redirecting to Google. On callback it atomically consumes the transaction, exchanges the code with PKCE, and verifies the Google ID token. A separate transaction provisions by verified subject, revokes the incoming application session, and creates a replacement. The account page checks identity server-side before rendering personalized content. Logout enforces Origin and a session-bound CSRF proof.
+Phase 1.3.2 introduces Google OIDC and opaque PostgreSQL sessions. A same-origin Next.js proxy allows an explicit set of auth routes. FastAPI commits a browser-bound login transaction before redirecting to Google. On callback it atomically consumes the transaction, exchanges the code with PKCE, and verifies the Google ID token. A separate transaction provisions by verified subject, revokes the incoming application session, and creates a replacement. The account page checks identity server-side before rendering personalized content. Logout enforces Origin and a session-bound CSRF proof.
+
+Phase 1.3.3 adds centralized idle expiry, session listing and revocation, and explicit activity recording. FastAPI loads the user and session together, verifying active ownership and both deadlines. The account UI lists sessions once on load and records genuine visible interactions without polling. Writes recheck session state after locking. Login and logout-all serialize on the account row. A standalone batch command handles retention. See [ADR 0011](adr/0011-session-lifecycle.md).
 
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.

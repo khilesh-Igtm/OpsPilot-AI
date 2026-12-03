@@ -5,10 +5,20 @@ const csrf = "synthetic-csrf";
 const session = "opspilot_session=synthetic-session";
 const flow = "opspilot_oauth=synthetic-flow";
 const cookieFlags = "; Path=/; HttpOnly; SameSite=Lax";
+const currentId = "00000000-0000-4000-8000-000000000001";
+const otherId = "00000000-0000-4000-8000-000000000002";
+const dates = {
+  created_at: "2026-01-01T00:00:00Z",
+  last_activity_at: "2026-01-01T01:00:00Z",
+  expires_at: "2026-01-08T00:00:00Z",
+};
+let otherActive = true;
 
 createServer((request, response) => {
   const url = new URL(request.url, origin);
   const cookies = (request.headers.cookie ?? "").split("; ");
+  const signedIn = cookies.includes(session);
+  const canMutate = request.headers.origin === origin && request.headers["x-csrf-token"] === csrf;
   response.setHeader("Cache-Control", "no-store");
   const redirect = (destination) => response.writeHead(303, { Location: origin + destination }).end();
   const json = (status, value) => {
@@ -29,13 +39,30 @@ createServer((request, response) => {
       response.setHeader("Set-Cookie", [
         session + cookieFlags, "opspilot_oauth=; Max-Age=0" + cookieFlags,
       ]);
+      otherActive = true;
       return redirect("/account");
     case "/api/auth/me":
       return cookies.includes(session)
         ? json(200, { user: { id: "synthetic-id", email: "browser@example.test", display_name: "Browser Test" }, csrf_token: csrf })
         : json(401, { detail: "Sign in required" });
+    case "/api/auth/sessions":
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      return json(200, [
+        { id: currentId, current: true, ...dates },
+        ...(otherActive ? [{ id: otherId, current: false, ...dates }] : []),
+      ]);
+    case `/api/auth/sessions/${otherId}`:
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      otherActive = false;
+      return response.writeHead(204).end();
+    case "/api/auth/activity":
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      return response.writeHead(204).end();
     case "/api/auth/logout":
-      if (request.headers.origin !== origin || request.headers["x-csrf-token"] !== csrf) {
+    case "/api/auth/logout-all":
+      if (!canMutate) {
         return json(403, { detail: "Forbidden" });
       }
       response.setHeader("Set-Cookie", "opspilot_session=; Max-Age=0" + cookieFlags);

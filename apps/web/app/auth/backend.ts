@@ -3,8 +3,11 @@ export const authHeaders = {
   "Referrer-Policy": "no-referrer",
 };
 
+export type AuthPath = "google/login" | "google/callback" | "me" | "logout"
+  | "logout-all" | "activity" | "sessions" | `sessions/${string}`;
+
 export function fetchAuth(
-  path: "google/login" | "google/callback" | "me" | "logout",
+  path: AuthPath,
   init: RequestInit,
   query?: URLSearchParams,
 ) {
@@ -23,6 +26,7 @@ export function fetchAuth(
 type Session = {
   user: { id: string; email: string; display_name: string | null };
   csrf_token: string;
+  activityIntervalSeconds: number;
 };
 
 export async function readSession(cookie: string): Promise<Session | "unauthenticated" | "unavailable"> {
@@ -40,9 +44,12 @@ export async function readSession(cookie: string): Promise<Session | "unauthenti
         "display_name" in body.user &&
         (typeof body.user.display_name === "string" || body.user.display_name === null)
       ) {
+        const interval = Number(response.headers.get("X-Session-Activity-Interval"));
         return {
           user: { id: body.user.id, email: body.user.email, display_name: body.user.display_name },
           csrf_token: body.csrf_token,
+          activityIntervalSeconds: Number.isInteger(interval) && interval >= 1 && interval <= 60
+            ? interval : 60,
         };
       }
     }

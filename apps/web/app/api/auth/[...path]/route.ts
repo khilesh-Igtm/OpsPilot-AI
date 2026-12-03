@@ -1,4 +1,4 @@
-import { authHeaders, fetchAuth } from "../../../auth/backend";
+import { authHeaders, fetchAuth, type AuthPath } from "../../../auth/backend";
 
 type Context = { params: Promise<{ path: string[] }> };
 
@@ -6,11 +6,21 @@ async function forward(request: Request, context: Context) {
   const path = (await context.params).path.join("/");
   const navigation = path === "google/login" || path === "google/callback";
   const headers = new Headers(authHeaders);
-
-  if (!(navigation || path === "me" || path === "logout")) {
+  const session = /^sessions\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.exec(path);
+  let endpoint: AuthPath;
+  let method = "GET";
+  if (navigation || path === "me" || path === "sessions") {
+    endpoint = path;
+  } else if (path === "logout" || path === "logout-all" || path === "activity") {
+    endpoint = path;
+    method = "POST";
+  } else if (session) {
+    endpoint = `sessions/${session[1]}`;
+    method = "DELETE";
+  } else {
     return Response.json({ detail: "Not found" }, { status: 404, headers });
   }
-  if (request.method !== (path === "logout" ? "POST" : "GET")) {
+  if (request.method !== method) {
     return Response.json({ detail: "Method not allowed" }, { status: 405, headers });
   }
 
@@ -29,7 +39,7 @@ async function forward(request: Request, context: Context) {
   }
 
   try {
-    const upstream = await fetchAuth(path, { method: request.method, headers: forwarded }, query);
+    const upstream = await fetchAuth(endpoint, { method, headers: forwarded }, query);
     for (const cookie of upstream.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
     const location = upstream.headers.get("location");
     if (navigation && upstream.status === 303 && location) {
@@ -39,7 +49,7 @@ async function forward(request: Request, context: Context) {
     if (!navigation && upstream.status === 204) {
       return new Response(null, { status: 204, headers });
     }
-    if (!navigation && [200, 401, 403, 503].includes(upstream.status)) {
+    if (!navigation && [200, 401, 403, 404, 503].includes(upstream.status)) {
       const content = await upstream.text();
       headers.set("Content-Type", "application/json");
       return new Response(content, { status: upstream.status, headers });
@@ -58,3 +68,4 @@ async function forward(request: Request, context: Context) {
 
 export const GET = forward;
 export const POST = forward;
+export const DELETE = forward;

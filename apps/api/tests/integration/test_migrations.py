@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -44,8 +46,41 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             }
             assert inspector.has_table("sessions")
             assert inspector.has_table("oauth_transactions")
-            assert users_revision(connection) == "0002_auth_sessions"
+            assert inspector.get_columns("sessions")[-1]["name"] == "last_activity_at"
+            assert users_revision(connection) == "0003_session_activity"
         command.check(migration_config)
+
+        command.downgrade(migration_config, "0002_auth_sessions")
+        with engine.begin() as connection:
+            assert "last_activity_at" not in {
+                column["name"] for column in inspect(connection).get_columns("sessions")
+            }
+            ids = {"user_id": uuid4(), "session_id": uuid4()}
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, google_sub, email) "
+                    "VALUES (:user_id, 'migration-test', 'migration@example.test')"
+                ),
+                ids,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at) "
+                    "VALUES (:session_id, :user_id, 'synthetic', now(), now() + interval '7 days')"
+                ),
+                ids,
+            )
+        command.upgrade(migration_config, "head")
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT last_activity_at = created_at FROM sessions")
+                ).scalar_one()
+                is True
+            )
+        command.downgrade(migration_config, "0002_auth_sessions")
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT count(*) FROM sessions")).scalar_one() == 1
 
         command.downgrade(migration_config, "0001_create_users")
         with engine.connect() as connection:
@@ -62,7 +97,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
             assert inspect(connection).has_table("users")
-            assert users_revision(connection) == "0002_auth_sessions"
+            assert users_revision(connection) == "0003_session_activity"
         command.check(migration_config)
     finally:
         engine.dispose()

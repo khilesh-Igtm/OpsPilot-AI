@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.2 adds Google sign-in, PostgreSQL-backed browser sessions, and a protected account page.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.3 adds inactivity expiry and session management to the protected account page.
 
 ## Prerequisites
 
@@ -80,16 +80,21 @@ Copy the examples on initial setup. Preserve local values on subsequent runs. Gi
 | `OPSPILOT_GOOGLE_REDIRECT_URI` | Root `.env` | Exact Google-authorized callback URI on the frontend origin. |
 | `OPSPILOT_FRONTEND_URL` | Root `.env` | Bare browser origin used for redirects and Origin validation. |
 | `OPSPILOT_SESSION_TTL_SECONDS` | Root `.env` | Absolute session lifetime. Defaults to 604800 seconds, or seven days. |
+| `OPSPILOT_SESSION_IDLE_TIMEOUT_SECONDS` | Root `.env` | Idle deadline after the last recorded activity. Defaults to 86400 seconds. |
+| `OPSPILOT_SESSION_ACTIVITY_INTERVAL_SECONDS` | Root `.env` | Minimum interval between persisted activity writes. Defaults to 300 seconds. |
+| `OPSPILOT_SESSION_RETENTION_SECONDS` | Root `.env` | Retain expired or revoked sessions for this many seconds. Defaults to 2592000. |
 | `OPSPILOT_SESSION_COOKIE_SECURE`, `OPSPILOT_AUTH_LOCAL_DEVELOPMENT` | Root `.env` | Secure defaults to true. Local loopback HTTP requires secure=false and local development=true. |
 
 The API accepts `sslmode` and `sslrootcert` as optional URL query parameters. The example database role is a local development role. A production setup should give the runtime and migration roles the permissions they each need.
+
+The activity interval must be shorter than the idle timeout, and the idle timeout must fit within the absolute lifetime. If you previously configured a shorter TTL, set the idle and activity values together. Requests at either expiration boundary fail authentication.
 
 ## Configure Google sign-in locally
 
 1. In Google Cloud Console, select your project and open Google Auth Platform. Configure the branding, audience, and consent screen. For an external app in testing mode, add your account as a test user.
 2. Create an OAuth client of type **Web application**. Add the authorized redirect URI `http://127.0.0.1:3000/api/auth/google/callback` exactly. The backend uses OpenID Connect rather than a browser SDK. The requested scopes are `openid email profile`.
 3. Copy the auth settings from `.env.example` into the root `.env` if missing. Set the real client ID and secret there. Match the exact frontend origin and use `127.0.0.1` consistently when opening the app.
-4. Start the services from the repository root and apply revision 0002.
+4. Start the services from the repository root and apply the current revision.
 
 ```powershell
 docker compose config --quiet
@@ -99,6 +104,34 @@ docker compose exec -T api .venv/bin/alembic current
 ```
 
 From `apps/web`, run `npm.cmd ci` and `npm.cmd run dev -- --hostname 127.0.0.1`. Open the status page, select **Continue with Google**, and confirm that the account page displays the signed-in identity. Reload the account page, sign out, and revisit it to confirm that it returns to the status page. Cancel consent on a fresh login to exercise the fixed error redirect.
+
+### Upgrade an existing Phase 1.3.2 database
+
+Drain or stop old API workers before applying the required activity column. The migration preserves the existing PostgreSQL volume and backfills from session creation time. Older sessions may require fresh sign-in.
+
+```powershell
+docker compose up --wait db
+docker compose stop api
+docker compose build api
+docker compose run --rm --no-deps api .venv/bin/alembic upgrade head
+docker compose up --wait api
+docker compose exec -T api .venv/bin/alembic current
+docker compose exec -T api .venv/bin/alembic check
+```
+
+### Verify session management in a browser
+
+Sign into one account in two separate browser profiles. Open **Active sessions** and verify that each profile marks its own session. From one profile, revoke the other session and check that the other profile returns to sign-in on reload. Sign into the second profile again, then select **Sign out of all devices** and verify that both profiles lose access. A page left open without interaction records no activity. A subsequent protected action or request detects expiration or revocation.
+
+### Run authentication maintenance
+
+Run from the repository root, using the same database and session policy as the API.
+
+```powershell
+docker compose exec -T api .venv/bin/python -m app.maintenance --batch-size 250
+```
+
+This deletes at most the requested batch size **per table**. Sessions qualify after their absolute expiry, idle expiry, or revocation passes the retention period. OAuth transactions qualify at the ten-minute expiry boundary. A production scheduler can invoke the same module from the release image with the API database settings. Run it periodically and monitor the JSON deletion counts. If a batch reaches the limit, another run can drain the backlog. The CLI has a 30-second database deadline and can be retried safely.
 
 For a redirect mismatch, compare the registered URI, configured URI, and browser host exactly. For an invalid or expired flow, start a new login in the same browser. For an unavailable error, check the API's readiness and migration revision, then check whether the API can reach Google's discovery, token and JWKS endpoints. Avoid dumping callback URLs, request headers, credentials, or tokens while debugging. [Google OIDC setup](https://developers.google.com/identity/openid-connect/openid-connect)
 
