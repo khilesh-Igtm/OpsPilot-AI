@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+
+import { requestAuth } from "../auth/client";
+import { authMessages } from "../auth/session";
 
 type Session = {
   id: string;
@@ -10,14 +13,15 @@ type Session = {
   current: boolean;
 };
 
-type List = { status: "loading" | "error" } | { status: "ready"; sessions: Session[] };
+type List = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; sessions: Session[] };
 
 function isSession(row: unknown): row is Session {
   return typeof row === "object" && row !== null
     && "id" in row && typeof row.id === "string"
-    && "created_at" in row && typeof row.created_at === "string"
-    && "last_activity_at" in row && typeof row.last_activity_at === "string"
-    && "expires_at" in row && typeof row.expires_at === "string"
+    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(row.id)
+    && "created_at" in row && typeof row.created_at === "string" && Number.isFinite(Date.parse(row.created_at))
+    && "last_activity_at" in row && typeof row.last_activity_at === "string" && Number.isFinite(Date.parse(row.last_activity_at))
+    && "expires_at" in row && typeof row.expires_at === "string" && Number.isFinite(Date.parse(row.expires_at))
     && "current" in row && typeof row.current === "boolean";
 }
 
@@ -30,60 +34,59 @@ const button = "rounded-lg border px-3 py-2 text-sm font-semibold disabled:opaci
 export function SessionPanel({
   csrfToken,
   activityIntervalSeconds,
+  onSessionEnded,
+  sessionSignal,
+  busy,
+  mutate,
 }: {
   csrfToken: string;
   activityIntervalSeconds: number;
+  onSessionEnded: () => void;
+  sessionSignal: AbortSignal;
+  busy: boolean;
+  mutate: (path: "logout-all" | `sessions/${string}`, endsSession: boolean) => Promise<boolean>;
 }) {
   const [list, setList] = useState<List>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [error, setError] = useState("");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, sessionSignal]);
     async function load() {
-      try {
-        const response = await fetch("/api/auth/sessions", {
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]),
-        });
-        if (controller.signal.aborted) return;
-        if (response.status === 401) {
-          window.location.replace("/");
-          return;
-        }
-        if (!response.ok) throw new Error("Unable to list sessions");
-        const data: unknown = await response.json();
-        if (!Array.isArray(data) || !data.every(isSession)) throw new Error("Invalid session list");
-        if (!controller.signal.aborted) setList({ status: "ready", sessions: data });
-      } catch {
-        if (!controller.signal.aborted) setList({ status: "error" });
+      const result = await requestAuth("sessions", { signal });
+      if (signal.aborted) return;
+      if (result.kind === "unauthenticated") {
+        onSessionEnded();
+        return;
       }
+      if (result.kind !== "ok") {
+        setList({ status: "error", message: authMessages[result.kind === "not-found" ? "malformed" : result.kind] });
+        return;
+      }
+      const data: unknown = await result.response.json().catch(() => null);
+      if (signal.aborted) return;
+      setList(Array.isArray(data) && data.every(isSession)
+        ? { status: "ready", sessions: data }
+        : { status: "error", message: authMessages.malformed });
     }
     void load();
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, onSessionEnded, sessionSignal]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, sessionSignal]);
     let lastAttempt = -Infinity;
     async function reportActivity(event: Event) {
-      if (!event.isTrusted || document.visibilityState !== "visible") return;
+      if (signal.aborted || !event.isTrusted || document.visibilityState !== "visible") return;
       const now = performance.now();
       if (now - lastAttempt < activityIntervalSeconds * 1_000) return;
       lastAttempt = now;
-      try {
-        const response = await fetch("/api/auth/activity", {
-          method: "POST",
-          headers: { "X-CSRF-Token": csrfToken },
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]),
-        });
-        if (!controller.signal.aborted && response.status === 401) window.location.replace("/");
-      } catch {
-        // A future interaction can try again.
-      }
+      const result = await requestAuth("activity", {
+        method: "POST", csrfToken, signal,
+      });
+      if (!signal.aborted && result.kind === "unauthenticated") onSessionEnded();
     }
     window.addEventListener("pointerdown", reportActivity);
     window.addEventListener("keydown", reportActivity);
@@ -92,42 +95,22 @@ export function SessionPanel({
       window.removeEventListener("keydown", reportActivity);
       controller.abort();
     };
-  }, [activityIntervalSeconds, csrfToken]);
+  }, [activityIntervalSeconds, csrfToken, onSessionEnded, sessionSignal]);
 
   async function revoke(session?: Session) {
     const message = session
       ? "Sign out this session?"
       : "Sign out of all devices, including this one?";
     if (!window.confirm(message)) return;
-    setBusy(true);
     setFeedback("");
-    setError("");
-    try {
-      const path = session ? `sessions/${encodeURIComponent(session.id)}` : "logout-all";
-      const response = await fetch(`/api/auth/${path}`, {
-        method: session ? "DELETE" : "POST",
-        headers: { "X-CSRF-Token": csrfToken },
-        cache: "no-store",
-        signal: AbortSignal.timeout(16_000),
-      });
-      if (response.status === 401
-        || (response.status === 204 && (!session || session.current))) {
-        window.location.replace("/");
-        return;
-      }
-      if (response.status === 204 && session) {
-        setList((previous) => previous.status === "ready" ? {
-          status: "ready",
-          sessions: previous.sessions.filter(({ id }) => id !== session.id),
-        } : previous);
-        setFeedback("Session signed out.");
-      } else {
-        setError("Could not sign out. Try again.");
-      }
-    } catch {
-      setError("Could not sign out. Try again.");
-    } finally {
-      setBusy(false);
+    const path = session ? `sessions/${session.id}` as const : "logout-all";
+    const updated = await mutate(path, !session || session.current);
+    if (updated && session) {
+      setList((previous) => previous.status === "ready" ? {
+        status: "ready",
+        sessions: previous.sessions.filter(({ id }) => id !== session.id),
+      } : previous);
+      setFeedback("Session signed out.");
     }
   }
 
@@ -147,7 +130,7 @@ export function SessionPanel({
       {list.status === "loading" && <p className="mt-4 text-slate-600" role="status">Loading sessions…</p>}
       {list.status === "error" && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <p className="text-red-700" role="alert">Could not load your sessions.</p>
+          <p className="text-red-700" role="alert">{list.message}</p>
           <button
             type="button"
             className={`${button} border-slate-300`}
@@ -187,7 +170,6 @@ export function SessionPanel({
         )
       )}
       {feedback && <p role="status" className="mt-3 text-teal-900">{feedback}</p>}
-      {error && <p className="mt-3 text-red-700" role="alert">{error}</p>}
     </section>
   );
 }

@@ -1,6 +1,26 @@
-import { authHeaders, fetchAuth, type AuthPath } from "../../../auth/backend";
+import { authHeaders, fetchAuth } from "../../../auth/backend";
+import { ACCOUNT } from "../../../auth/routes";
+import { ACTIVITY_HEADER, signInError, type AuthPath } from "../../../auth/session";
 
 type Context = { params: Promise<{ path: string[] }> };
+
+function callbackLocation(location: string) {
+  const target = URL.parse(location);
+  if (!target || !["http:", "https:"].includes(target.protocol)) return null;
+  if (target.pathname === ACCOUNT && !target.search && !target.hash) return ACCOUNT + "?signed-in=1";
+  const error = target.searchParams.get("auth");
+  if (target.pathname === "/" && signInError(error ?? undefined)) return "/sign-in?auth=" + error;
+  return null;
+}
+
+function unavailable(navigation: boolean, code: "network" | "malformed") {
+  if (navigation) {
+    return new Response(null, {
+      status: 303, headers: { ...authHeaders, Location: "/sign-in?auth=unavailable" },
+    });
+  }
+  return Response.json({ detail: "Authentication unavailable", code }, { status: 503, headers: authHeaders });
+}
 
 async function forward(request: Request, context: Context) {
   const path = (await context.params).path.join("/");
@@ -43,7 +63,9 @@ async function forward(request: Request, context: Context) {
     for (const cookie of upstream.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
     const location = upstream.headers.get("location");
     if (navigation && upstream.status === 303 && location) {
-      headers.set("Location", location);
+      const target = path === "google/callback" ? callbackLocation(location) : location;
+      if (!target) return unavailable(true, "malformed");
+      headers.set("Location", target);
       return new Response(null, { status: 303, headers });
     }
     if (!navigation && upstream.status === 204) {
@@ -51,19 +73,15 @@ async function forward(request: Request, context: Context) {
     }
     if (!navigation && [200, 401, 403, 404, 503].includes(upstream.status)) {
       const content = await upstream.text();
+      const interval = upstream.headers.get(ACTIVITY_HEADER);
+      if (path === "me" && interval !== null) headers.set(ACTIVITY_HEADER, interval);
       headers.set("Content-Type", "application/json");
       return new Response(content, { status: upstream.status, headers });
     }
   } catch {
-    // Collapse upstream failures to a fixed public response.
+    return unavailable(navigation, "network");
   }
-
-  if (navigation) {
-    return new Response(null, {
-      status: 303, headers: { ...authHeaders, Location: "/?auth=unavailable" },
-    });
-  }
-  return Response.json({ detail: "Authentication unavailable" }, { status: 503, headers: authHeaders });
+  return unavailable(navigation, "malformed");
 }
 
 export const GET = forward;

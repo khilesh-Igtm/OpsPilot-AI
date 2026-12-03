@@ -1,13 +1,6 @@
-import Link from "next/link";
-
 import { ApiHealth } from "./api-health";
-import { LoginButton } from "./auth/login-button";
-
-const authErrors = {
-  denied: "Google sign-in was cancelled.",
-  invalid: "This sign-in request is invalid or expired. Try again.",
-  unavailable: "Sign-in is temporarily unavailable. Try again.",
-};
+import { AuthNavigation } from "./auth/navigation";
+import { signInError } from "./auth/session";
 
 export default async function StatusPage({
   searchParams,
@@ -15,8 +8,7 @@ export default async function StatusPage({
   searchParams: Promise<{ auth?: string | string[] }>;
 }) {
   const { auth } = await searchParams;
-  const error = auth === "denied" || auth === "invalid" || auth === "unavailable"
-    ? authErrors[auth] : null;
+  const error = signInError(auth);
   return (
     <>
       <header className="border-b border-slate-200 bg-white">
@@ -35,10 +27,7 @@ export default async function StatusPage({
         <p className="mt-4 text-base text-slate-600">
           Check the web app, API process, and database connectivity.
         </p>
-        <div className="mt-6 flex flex-wrap items-center gap-4">
-          <LoginButton />
-          <Link className="text-sm font-semibold text-teal-900 underline" href="/account">Your account</Link>
-        </div>
+        <AuthNavigation />
         {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
         <ApiHealth />
       </main>

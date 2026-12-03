@@ -1,8 +1,9 @@
 import { createServer } from "node:http";
 
 const origin = "http://127.0.0.1:13132";
-const csrf = "synthetic-csrf";
+const csrf = "a".repeat(64);
 const session = "opspilot_session=synthetic-session";
+const alternateSession = "opspilot_session=synthetic-alternate";
 const flow = "opspilot_oauth=synthetic-flow";
 const cookieFlags = "; Path=/; HttpOnly; SameSite=Lax";
 const currentId = "00000000-0000-4000-8000-000000000001";
@@ -18,8 +19,11 @@ let otherActive = true;
 createServer((request, response) => {
   const url = new URL(request.url, origin);
   const cookies = (request.headers.cookie ?? "").split("; ");
-  const signedIn = cookies.includes(session);
-  const canMutate = request.headers.origin === origin && request.headers["x-csrf-token"] === csrf;
+  const alternate = cookies.includes(alternateSession);
+  const inactive = ["expired", "revoked", "disabled"].some((mode) => cookies.includes(`fixture-auth=${mode}`));
+  const signedIn = !inactive && (cookies.includes(session) || alternate);
+  const proof = alternate ? "b".repeat(64) : csrf;
+  const canMutate = request.headers.origin === origin && request.headers["x-csrf-token"] === proof;
   response.setHeader("Cache-Control", "no-store");
   const redirect = (destination) => response.writeHead(303, { Location: origin + destination }).end();
   const json = (status, value) => {
@@ -47,8 +51,20 @@ createServer((request, response) => {
       otherActive = true;
       return redirect("/account");
     case "/api/auth/me":
-      return cookies.includes(session)
-        ? json(200, { user: { id: "synthetic-id", email: "browser@example.test", display_name: "Browser Test" }, csrf_token: csrf })
+      if (cookies.includes("fixture-auth=unavailable")) return json(503, { detail: "Authentication unavailable" });
+      if (cookies.includes("fixture-auth=forbidden")) return json(403, { detail: "Forbidden" });
+      if (cookies.includes("fixture-auth=malformed")) return json(200, { user: { email: "untrusted@example.test" } });
+      if (cookies.includes("fixture-auth=unexpected")) return json(502, {});
+      response.setHeader("X-Session-Activity-Interval", "19");
+      return signedIn
+        ? json(200, {
+          user: {
+            id: alternate ? otherId : currentId,
+            email: alternate ? "alternate@example.test" : "browser@example.test",
+            display_name: alternate ? "Alternate Test" : "Browser Test",
+          },
+          csrf_token: proof,
+        })
         : json(401, { detail: "Sign in required" });
     case "/api/auth/sessions":
       if (!signedIn) return json(401, { detail: "Sign in required" });

@@ -48,6 +48,12 @@ Expired, invalid, and revoked sessions receive 401. Invalid Origin or CSRF proof
 
 FastAPI enforces these policies on direct requests and through the Next.js proxy. The proxy forwards only cookies, Origin and CSRF proof as request headers. A missing, invalid, expired or revoked session or an inactive or deleted account receives `401`. An authenticated mutation with a rejected Origin or CSRF proof receives `403`. Foreign, unknown or malformed session UUIDs receive `404`. The API and proxy both accept hyphenated UUIDs with either hex case. Malformed paths rejected by the proxy receive its generic `404`. Authentication storage errors produce a sanitized `503` and auth responses are non-cacheable.
 
+## Phase 1.3.5 web behavior
+
+The FastAPI contract is unchanged. The same-origin proxy forwards `X-Session-Activity-Interval` from `GET /api/auth/me`. Auth proxy responses use `Cache-Control: private, no-store`. A proxy transport failure or unexpected upstream status returns a sanitized 503 with `code` set to `network` or `malformed` respectively. FastAPI's own 503 remains available as temporary unavailability. The browser checks the shape of a 200 identity response before use.
+
+The web callback maps a successful FastAPI callback to the local account page with a transient sign-in notification marker and maps recognized errors to the local sign-in page. The fixed Google initiation redirect still comes from FastAPI. `/sign-in?next=/account` preserves the existing protected route. Other values fall back to `/account`, including duplicate parameters, encoded aliases, external URLs and auth paths. Neither the return input nor the marker is sent to Google or used as proof of identity.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

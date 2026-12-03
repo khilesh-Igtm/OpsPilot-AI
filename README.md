@@ -1,6 +1,6 @@
 # OpsPilot AI
 
-OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.4 centralizes backend authorization and resource ownership for the protected account and session APIs.
+OpsPilot AI is a planned voice-powered operations assistant for individual accounts. Phase 1.3.5 adds a dedicated sign-in page, authenticated navigation, and account revalidation across tabs and browser history.
 
 ## Prerequisites
 
@@ -103,7 +103,7 @@ docker compose exec -T api .venv/bin/alembic upgrade head
 docker compose exec -T api .venv/bin/alembic current
 ```
 
-From `apps/web`, run `npm.cmd ci` and `npm.cmd run dev -- --hostname 127.0.0.1`. Open the status page, select **Continue with Google**, and confirm that the account page displays the signed-in identity. Reload the account page, sign out, and revisit it to confirm that it returns to the status page. Cancel consent on a fresh login to exercise the fixed error redirect.
+From `apps/web`, run `npm.cmd ci` and `npm.cmd run dev -- --hostname 127.0.0.1`. Open the status page, select **Sign in**, then select **Continue with Google**. Confirm that the account page displays the signed-in identity. Reload it, open it in a second tab in the same browser profile, and sign out in the first tab. Both tabs should return to sign-in when they revalidate. Use Back and Forward and confirm that the signed-out browser cannot show the former profile. Cancel consent on a fresh login to exercise the fixed sign-in error page.
 
 ### Upgrade an existing Phase 1.3.2 database
 
@@ -207,6 +207,7 @@ From the root, `docker compose --env-file .env.example config --quiet` validates
 | PostgreSQL is unhealthy | Run `docker compose ps` and `docker compose logs db`. Initialization variables apply to an empty volume. Changing the environment does not change credentials in an existing volume. |
 | `/health` works and `/ready` returns 503 | Check that the API has a database URL pointing to `db:5432` and that its database and role match PostgreSQL. Check `pg_isready` inside the database container. The API uses bounded probes and can recover on a subsequent request. |
 | `/ready` works but the users table is missing | Run `alembic current`, then apply the migration explicitly with `alembic upgrade head`. |
+| Account check temporarily unavailable | Check the same-origin `/api/health` and `/api/ready` endpoints. Use **Try again** after recovery. Inspect status and cache headers without copying session cookies or the `/me` response body. |
 | npm is blocked by PowerShell script policy | Use `npm.cmd` as shown above. |
 | A lockfile check fails | Check the declared runtimes and tool versions. If a manifest change was intentional, regenerate its lockfile and review the diff together. |
 

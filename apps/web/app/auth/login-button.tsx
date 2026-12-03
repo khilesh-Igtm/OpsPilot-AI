@@ -1,9 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import { onSessionChange } from "./client";
 
 export function LoginButton() {
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => onSessionChange(() => window.location.reload()), []);
+
   return (
     <button
       aria-busy={loading}

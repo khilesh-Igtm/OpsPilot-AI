@@ -1,38 +1,30 @@
-import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { readSession } from "../auth/backend";
-import { LogoutButton } from "./logout-button";
-import { SessionPanel } from "./session-panel";
+import { readServerSession } from "../auth/backend";
+import { ACCOUNT, signInPath } from "../auth/routes";
+import { authMessages } from "../auth/session";
+import { AccountSession } from "./account-session";
 
-export default async function Account() {
-  const requestHeaders = await headers();
-  const session = await readSession(requestHeaders.get("cookie") ?? "");
-  if (session === "unauthenticated") redirect("/");
+export default async function Account({
+  searchParams,
+}: {
+  searchParams: Promise<{ "signed-in"?: string | string[] }>;
+}) {
+  const [current, query] = await Promise.all([readServerSession(), searchParams]);
+  if (current.kind === "unauthenticated") redirect(signInPath());
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-12 sm:px-8 sm:py-20">
       <Link className="text-sm font-semibold text-teal-900 underline" href="/">System status</Link>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight">Your account</h1>
-      {session === "unavailable" ? (
-        <p className="mt-6 text-slate-700" role="alert">
-          Account details are temporarily unavailable. Reload to try again.
-        </p>
+      {current.kind === "authenticated" ? (
+        <AccountSession signedIn={query["signed-in"] === "1"} />
       ) : (
-        <>
-          <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            {session.user.display_name && (
-              <p className="text-xl font-semibold">{session.user.display_name}</p>
-            )}
-            <p className="mt-1 break-words text-slate-700">{session.user.email}</p>
-            <LogoutButton csrfToken={session.csrf_token} />
-          </section>
-          <SessionPanel
-            csrfToken={session.csrf_token}
-            activityIntervalSeconds={session.activityIntervalSeconds}
-          />
-        </>
+        <div className="mt-6">
+          <p role="alert">{authMessages[current.kind]}</p>
+          <a className="mt-3 inline-block font-semibold underline" href={ACCOUNT}>Try again</a>
+        </div>
       )}
     </main>
   );

@@ -32,6 +32,12 @@ FastAPI resolves `CurrentUser` using the opaque cookie and checks its database r
 
 Owned queries include the scope in SQL. Mutations combine target identity and ownership in the same statement. Session creation uses the verified Google account resolved by the OAuth transaction. Next.js serves same-origin routes and account-page redirects for usability, while FastAPI makes the access decision for every protected request.
 
+## Web authentication lifecycle
+
+`/` is public. `/sign-in` redirects authenticated callers to the allowlisted account destination. `/account` checks the session on the server before rendering the client account component. The browser checks the session again through the same-origin proxy before displaying profile data. The server-rendered account response contains no profile or CSRF proof.
+
+The browser rechecks on mount, focus, visibility restore, cached history restore and same-origin session notifications. Invalidating a view hides private content and cancels its pending reads and mutation responses. Login and logout notifications contain one constant message. The receiving tab asks the API for its own current identity. Checks are passive and only the existing rate-limited activity endpoint can extend inactivity expiry.
+
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 
