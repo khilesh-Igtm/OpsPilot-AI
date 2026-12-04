@@ -51,6 +51,42 @@ class Settings(BaseSettings):
     session_retention_seconds: int = Field(default=2592000, ge=0, le=31536000)
     session_cookie_secure: bool = True
     auth_local_development: bool = False
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str | None = Field(default=None, pattern=r"^gemini-[a-z0-9][a-z0-9.-]{0,79}$")
+    gemini_timeout_seconds: float = Field(default=20, ge=0.1, le=60)
+    gemini_max_output_tokens: int = Field(default=512, ge=1, le=2048)
+    gemini_max_attempts: int = Field(default=3, ge=1, le=4)
+    gemini_retry_base_seconds: float = Field(default=0.25, gt=0, le=2)
+    gemini_retry_max_seconds: float = Field(default=2, gt=0, le=5)
+    gemini_concurrency: int = Field(default=4, ge=1, le=32)
+    gemini_user_requests_per_minute: int = Field(default=4, ge=1, le=120)
+    gemini_requests_per_minute: int = Field(default=12, ge=1, le=600)
+
+    @field_validator("gemini_api_key", "gemini_model", mode="before")
+    @classmethod
+    def empty_gemini_setting(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def validate_gemini_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            key = value.get_secret_value()
+            if not key or len(key) > 512 or any(not 33 <= ord(char) <= 126 for char in key):
+                raise ValueError("Invalid Gemini API key format")
+        return value
+
+    @model_validator(mode="after")
+    def validate_gemini(self) -> "Settings":
+        if self.gemini_api_key is not None and not self.gemini_model:
+            raise ValueError("Set OPSPILOT_GEMINI_MODEL when enabling Gemini")
+        if self.gemini_retry_base_seconds > self.gemini_retry_max_seconds:
+            raise ValueError("Gemini base backoff cannot exceed its retry cap")
+        if self.gemini_user_requests_per_minute > self.gemini_requests_per_minute:
+            raise ValueError("Gemini account rate limit cannot exceed the process rate limit")
+        return self
 
     @model_validator(mode="after")
     def validate_auth(self) -> "Settings":

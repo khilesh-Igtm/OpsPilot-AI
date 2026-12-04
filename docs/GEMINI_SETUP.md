@@ -1,0 +1,46 @@
+# Gemini text generation
+
+Phase 2.1 exposes a backend-only text generation endpoint. It uses the async [Google Gen AI SDK](https://googleapis.github.io/python-genai/) and the Gemini Developer API. The example model, [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite), is a stable text-capable model with free-tier pricing where available. Check the project's quota and current [pricing and data-use terms](https://aistudio.google.com/docs/pricing#gemini-3.1-flash-lite) before enabling access. Use synthetic, non-sensitive prompts for development and smoke tests.
+
+## Configure and run
+
+Create a Gemini Developer API key in [Google AI Studio](https://aistudio.google.com/apikey). Add the key to the ignored root `.env` for Compose or to the ignored API `.env` for host development. Set `OPSPILOT_GEMINI_MODEL=gemini-3.1-flash-lite` alongside it, or select another Gemini model supporting text generation on the Developer API `v1` endpoint. Recreate the API container after changing environment values. A blank key leaves generation disabled.
+
+| Setting | Example or default | Effect |
+|---|---|---|
+| `OPSPILOT_GEMINI_API_KEY` | blank | Server-side API key |
+| `OPSPILOT_GEMINI_MODEL` | `gemini-3.1-flash-lite` in example files | Required when a key is set |
+| `OPSPILOT_GEMINI_TIMEOUT_SECONDS` | 20 | Wall-clock provider deadline including attempts and backoff. Configurable from 0.1 to 60 seconds |
+| `OPSPILOT_GEMINI_MAX_OUTPUT_TOKENS` | 512 | Provider output token budget. Configurable from 1 to 2,048 |
+| `OPSPILOT_GEMINI_MAX_ATTEMPTS` | 3 | Total provider attempts, including the first. Configurable from 1 to 4 |
+| `OPSPILOT_GEMINI_RETRY_BASE_SECONDS` | 0.25 | First full-jitter delay ceiling |
+| `OPSPILOT_GEMINI_RETRY_MAX_SECONDS` | 2 | Backoff delay ceiling |
+| `OPSPILOT_GEMINI_CONCURRENCY` | 4 | Maximum simultaneous generations per API process |
+| `OPSPILOT_GEMINI_USER_REQUESTS_PER_MINUTE` | 4 | Rolling per-account admission limit per process |
+| `OPSPILOT_GEMINI_REQUESTS_PER_MINUTE` | 12 | Rolling total admission limit per process |
+
+The authenticated endpoint also requires the Phase 1 database and login configuration. The smoke command tests the same adapter and service directly, so it does not require an authenticated browser or database. Start Compose from the root:
+
+```powershell
+docker compose up --build --wait api
+docker compose exec -T api .venv/bin/python -m app.gemini_smoke --live
+```
+
+For a host smoke test, run from the API directory:
+
+```powershell
+uv sync --locked --python 3.12
+uv run --locked python -m app.gemini_smoke --live
+```
+
+The explicit flag permits real inference against a synthetic prompt. The command prints a success message or a fixed error code. Automated tests substitute SDK HTTP transport and require no Gemini key.
+
+## Debugging
+
+- `gemini_disabled`. Check that the API process received both Gemini settings. Restart it after editing environment values.
+- `gemini_credentials` or `gemini_model_unavailable`. Verify the key's project, API restrictions, model spelling, version compatibility, and project or regional access in AI Studio.
+- `gemini_quota` and `generation_rate_limit` are different. Check project quota for the former. Honor the endpoint's `Retry-After` on local throttling. Limits are process-local and reset on restart. Account for every worker and retry when estimating project consumption.
+- `gemini_timeout`, `generation_busy`, or `gemini_unavailable`. Check provider status, total deadline, and concurrent demand. A canceled call may still consume provider quota.
+- `gemini_blocked`, `gemini_empty`, or `gemini_malformed`. Verify the request using synthetic text. Block and malformed errors intentionally omit the provider payload. The service returns plain text and metadata. Treat its output as untrusted data.
+
+Keep credentials, session headers, prompts, and generated content out of logs and diagnostics. Use the [API contract](API_CONTRACTS.md#text-generation) and [ADR](adr/0014-gemini-text-generation.md) for access and retry behavior.

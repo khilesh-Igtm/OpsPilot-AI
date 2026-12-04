@@ -2,6 +2,8 @@
 
 OpsPilot AI is a planned voice-powered operations assistant for individual accounts. See the [authentication release runbook](docs/AUTH_RELEASE_RUNBOOK.md) for Phase 1.3 configuration, verification, and maintenance.
 
+Phase 2.1 adds an optional authenticated Gemini text endpoint. Follow the [Gemini setup guide](docs/GEMINI_SETUP.md) to enable it or run the synthetic live smoke test.
+
 ## Prerequisites
 
 - Windows PowerShell and Git.

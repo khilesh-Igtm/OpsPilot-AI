@@ -29,6 +29,16 @@ Direct FastAPI probe, documentation, and OpenAPI routes are public. The frontend
 
 FastAPI's callback redirects to the configured origin at `/account` or `/?auth=denied|invalid|unavailable`. Next.js maps those to the local account page with a temporary notification marker or to `/sign-in` with the recognized error. The only supported return destination is the exact path `/account`. Other inputs fall back to that path. Neither the return input nor the notification marker establishes identity. See the [release runbook](AUTH_RELEASE_RUNBOOK.md) for deployment and maintenance.
 
+## Text generation
+
+`POST /api/v1/llm/generate` accepts only `{"prompt":"..."}` as JSON. It requires an active session cookie, exact frontend Origin, and session-bound `X-CSRF-Token` from `/api/auth/me`. The body has a 64 KiB cap and a five-second read deadline. The prompt must contain non-whitespace text and fit within 8,000 characters before trimming. The operator controls the model and output limit.
+
+A successful response returns `text`, nullable `finish_reason`, and nullable `usage`. Usage fields are `input_tokens`, `output_tokens`, `total_tokens`, and `thinking_tokens`, each nullable if the provider omitted it. A `MAX_TOKENS` finish can represent partial output. The response is non-cacheable.
+
+Authentication errors retain the existing `401`, `403`, and auth-storage `503` contracts. Generation errors use `{"detail":{"code":"...","message":"..."}}`. An incomplete or slow body returns `400` or `408`, an oversized body returns `413`, and an unsupported media type returns `415`. Invalid input and provider safety blocks return `422` with distinct codes. A local rate limit or provider quota returns `429` with distinct codes. At local capacity the endpoint returns `503 generation_busy`. Both local limits include `Retry-After`. A provider timeout returns `504`. Disabled or inaccessible configuration and unavailable provider requests return `503`. Empty, rejected, or malformed provider responses return a sanitized `502`.
+
+See [Gemini setup](GEMINI_SETUP.md) for configuration and the opt-in smoke test.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

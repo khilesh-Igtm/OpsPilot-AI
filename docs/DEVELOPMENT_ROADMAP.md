@@ -8,6 +8,7 @@
 1.3.5 Public, guest-only and protected web routes, typed auth UX, and browser session revalidation.
 1.3.6 Authentication release verification, audit fixes, and the [operational runbook](AUTH_RELEASE_RUNBOOK.md).
 2. Agent core: model adapter, typed tool registry, mock tools, durable checkpoints, run events, approval lifecycle. Test failures before real integrations.
+2.1 Gemini text generation: async adapter, configurable model, authenticated API, and bounded execution.
 3. Gmail/Calendar integrations: evaluate hosted Google Workspace MCP first, confirm transport and data handling, then implement narrow scopes, reads, previews, approved writes, and uncertain result handling. Use synthetic tests until provider requirements are verified.
 4. Voice UX, dashboard, execution history, usability and end-to-end tests.
 5. Deployment, security review, consent verification, cost/latency measurement and customer validation.

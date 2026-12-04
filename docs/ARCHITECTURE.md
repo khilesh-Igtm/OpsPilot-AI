@@ -38,6 +38,10 @@ Owned queries include the scope in SQL. Mutations combine target identity and ow
 
 The browser rechecks on mount, focus, visibility restore, cached history restore and same-origin session notifications. Invalidating a view hides private content and cancels its pending reads and mutation responses. Login and logout notifications contain one constant message. The receiving tab asks the API for its own current identity. Checks are passive and only the existing rate-limited activity endpoint can extend inactivity expiry.
 
+## Text generation
+
+The Phase 2.1 FastAPI endpoint checks the existing session, Origin and CSRF proof, validates a bounded JSON body, and calls the Gemini service after the identity query completes. The service holds a process-local concurrency slot while the SDK adapter makes an asynchronous text-generation request, including any permitted retries. The only returned data is normalized text, finish reason and available usage counts. The [Gemini ADR](adr/0014-gemini-text-generation.md) records the runtime and provider boundaries.
+
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 

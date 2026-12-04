@@ -16,7 +16,9 @@ from app.main import app, lifespan
 from app.models import LoginSession, User
 from app.repositories.auth import AuthRepository
 from app.repositories.users import UserProfile, UserRepository
+from app.schemas.gemini import GenerationRequest, GenerationResult
 from app.services.auth import token_hash
+from app.services.gemini import GeminiService
 from tests.oidc_fixture import CLIENT_ID, ORIGIN, FakeGoogle
 
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
@@ -263,6 +265,31 @@ async def mutation_headers(client: httpx2.AsyncClient) -> dict[str, str]:
     response = await client.get(ME)
     assert response.status_code == 200
     return {"origin": ORIGIN, "x-csrf-token": response.json()["csrf_token"]}
+
+
+async def test_generation_uses_real_session_and_csrf(
+    auth: tuple[httpx2.AsyncClient, FakeGoogle],
+) -> None:
+    client, fake = auth
+    path = "/api/v1/llm/generate"
+    calls = 0
+
+    async def generate(request: GenerationRequest) -> GenerationResult:
+        nonlocal calls
+        calls += 1
+        assert request.prompt == "Synthetic prompt."
+        return GenerationResult(text="Synthetic answer.", finish_reason="STOP", usage=None)
+
+    app.state.gemini = GeminiService(generate, Settings())
+    payload = {"prompt": "Synthetic prompt."}
+    assert (await client.post(path, json=payload)).status_code == 401
+    await success(client, fake)
+    assert (await client.post(path, json=payload, headers={"origin": ORIGIN})).status_code == 403
+    headers = await mutation_headers(client)
+    assert (await client.post(path, json=payload, headers=headers)).status_code == 200
+    assert (await client.post(LOGOUT, headers=headers)).status_code == 204
+    assert (await client.post(path, json=payload, headers=headers)).status_code == 401
+    assert calls == 1
 
 
 @pytest.mark.parametrize("value", ["", "a" * 8192, "!" * 43, "x" * 43])
