@@ -8,6 +8,7 @@ Create a Gemini Developer API key in [Google AI Studio](https://aistudio.google.
 
 | Setting | Example or default | Effect |
 |---|---|---|
+| `OPSPILOT_LLM_PROVIDER` | `gemini` | Selects the provider at startup. Unsupported values fail configuration validation |
 | `OPSPILOT_GEMINI_API_KEY` | blank | Server-side API key |
 | `OPSPILOT_GEMINI_MODEL` | `gemini-3.1-flash-lite` in example files | Required when a key is set |
 | `OPSPILOT_GEMINI_TIMEOUT_SECONDS` | 20 | Wall-clock provider deadline including attempts and backoff. Configurable from 0.1 to 60 seconds |

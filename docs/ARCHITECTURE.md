@@ -40,7 +40,7 @@ The browser rechecks on mount, focus, visibility restore, cached history restore
 
 ## Text generation
 
-The Phase 2.1 FastAPI endpoint checks the existing session, Origin and CSRF proof, validates a bounded JSON body, and calls the Gemini service after the identity query completes. The service holds a process-local concurrency slot while the SDK adapter makes an asynchronous text-generation request, including any permitted retries. The only returned data is normalized text, finish reason and available usage counts. The [Gemini ADR](adr/0014-gemini-text-generation.md) records the runtime and provider boundaries.
+The FastAPI text endpoint checks the existing session, Origin, and CSRF proof, validates a bounded JSON body, and calls `LLMService` after the identity query completes. The service owns a process-local concurrency slot, deadline, and retry policy around the async `LLMProvider` protocol. Lifespan selects and closes the configured Gemini adapter. The route translates neutral failures to the established HTTP contract. The only returned generation data is normalized text, finish reason, and available usage counts. See the [provider contract ADR](adr/0015-llm-provider-contract.md).
 
 ## Boundaries and lifecycle
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.

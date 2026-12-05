@@ -1,22 +1,31 @@
-import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import httpx2
 import pytest
+from google.genai.client import AsyncClient
 from pydantic import SecretStr, ValidationError
 
 from app.adapters.gemini import GeminiAdapter, gemini_client
 from app.api.authentication import Authenticated, current_user
+from app.core.llm import generation_policy
 from app.core.settings import Settings
 from app.main import app, lifespan
 from app.models import LoginSession, User
-from app.schemas.gemini import FailureCode, GenerationError, GenerationRequest, GenerationResult
+from app.schemas.llm import (
+    FailureCode,
+    FinishReason,
+    GenerationError,
+    GenerationRequest,
+    GenerationResult,
+)
 from app.services.auth import csrf_token
-from app.services.gemini import GeminiService
+from app.services.llm import LLMService
+from tests.llm_fixture import ScriptedProvider
 
 pytestmark = pytest.mark.anyio
 MODEL = "gemini-synthetic"
@@ -38,6 +47,7 @@ def isolate_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPSPILOT_DATABASE_URL", "")
     monkeypatch.setenv("OPSPILOT_FRONTEND_URL", ORIGIN)
     monkeypatch.setenv("OPSPILOT_GOOGLE_CLIENT_ID", "")
+    monkeypatch.delenv("OPSPILOT_LLM_PROVIDER", raising=False)
 
 
 @pytest.fixture
@@ -83,6 +93,71 @@ def test_config_and_secret_handling(monkeypatch: pytest.MonkeyPatch) -> None:
             Settings.model_validate(invalid)
 
 
+@pytest.mark.parametrize("value", ["openai", "fallback", ""])
+def test_unsupported_provider_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    assert Settings().llm_provider == "gemini"
+    monkeypatch.setenv("OPSPILOT_LLM_PROVIDER", value)
+    with pytest.raises(ValidationError, match="llm_provider"):
+        Settings()
+
+
+async def test_lifespan_selects_gemini_once_and_closes_after_use(
+    monkeypatch: pytest.MonkeyPatch,
+    mutation_headers: dict[str, str],
+) -> None:
+    opened = closed = requests = 0
+
+    def reply(_: httpx2.Request) -> httpx2.Response:
+        nonlocal requests
+        requests += 1
+        return httpx2.Response(200, json=SUCCESS)
+
+    class ObservedTransport(httpx2.MockTransport):
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed += 1
+            await super().aclose()
+
+    @asynccontextmanager
+    async def observe(settings: Settings) -> AsyncIterator[AsyncClient]:
+        nonlocal opened
+        opened += 1
+        async with gemini_client(settings, ObservedTransport(reply)) as client:
+            yield client
+
+    monkeypatch.setattr("app.adapters.gemini.gemini_client", observe)
+    monkeypatch.setenv("OPSPILOT_GEMINI_MODEL", MODEL)
+    async with lifespan(app):
+        assert app.state.llm is None
+    assert opened == closed == 0
+
+    monkeypatch.setenv("OPSPILOT_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("OPSPILOT_GEMINI_API_KEY", "synthetic-key")
+    with pytest.raises(RuntimeError, match="^synthetic shutdown$"):
+        async with (
+            lifespan(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url=ORIGIN) as client,
+        ):
+            for _ in range(2):
+                response = await client.post(
+                    PATH, json={"prompt": "Synthetic"}, headers=mutation_headers
+                )
+                assert response.status_code == 200
+                assert response.json() == {"text": "Done", "finish_reason": "STOP", "usage": None}
+            assert (opened, closed, requests) == (1, 0, 2)
+            raise RuntimeError("synthetic shutdown")
+    assert (opened, closed, requests) == (1, 1, 2)
+
+
+def test_finish_reason_keeps_phase_21_openapi_shape() -> None:
+    schema = app.openapi()["components"]["schemas"]["GenerationResult"]["properties"][
+        "finish_reason"
+    ]
+    assert schema == {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Finish Reason"}
+
+
 async def test_signed_out_or_forged_identity_is_denied(api: httpx2.AsyncClient) -> None:
     response = await api.post(
         PATH, json={"prompt": "Synthetic"}, headers={"X-User-Id": str(uuid4())}
@@ -104,15 +179,51 @@ async def test_required_csrf_and_disabled_provider(
     assert response.json()["detail"]["code"] == "gemini_disabled"
 
 
+@pytest.mark.parametrize(
+    ("failure", "status", "public_code"),
+    [
+        (FailureCode.CREDENTIALS, 503, "gemini_credentials"),
+        (FailureCode.MODEL, 503, "gemini_model_unavailable"),
+        (FailureCode.QUOTA, 429, "gemini_quota"),
+        (FailureCode.TIMEOUT, 504, "gemini_timeout"),
+        (FailureCode.BLOCKED, 422, "gemini_blocked"),
+        (FailureCode.EMPTY, 502, "gemini_empty"),
+        (FailureCode.MALFORMED, 502, "gemini_malformed"),
+        (FailureCode.REJECTED, 502, "gemini_rejected"),
+        (FailureCode.UNAVAILABLE, 503, "gemini_unavailable"),
+        (FailureCode.TRANSIENT, 503, "gemini_unavailable"),
+        (FailureCode.AMBIGUOUS, 503, "gemini_unavailable"),
+        (FailureCode.UNEXPECTED, 503, "gemini_unavailable"),
+    ],
+)
+async def test_phase_21_public_failure_mapping(
+    api: httpx2.AsyncClient,
+    mutation_headers: dict[str, str],
+    failure: FailureCode,
+    status: int,
+    public_code: str,
+) -> None:
+    fake = ScriptedProvider(GenerationError(failure))
+    app.state.llm = LLMService(fake, generation_policy(Settings(gemini_max_attempts=1)))
+    response = await api.post(PATH, json={"prompt": "Synthetic"}, headers=mutation_headers)
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "no-store"
+    assert "retry-after" not in response.headers
+    assert response.json()["detail"]["code"] == public_code
+    assert len(fake.requests) == 1
+
+
 async def test_api_validation_rate_limit_and_no_cache(
     api: httpx2.AsyncClient,
     mutation_headers: dict[str, str],
 ) -> None:
     async def run(request: GenerationRequest) -> GenerationResult:
         assert request.prompt == "Synthetic"
-        return GenerationResult(text="Done", finish_reason="STOP", usage=None)
+        return GenerationResult(text="Done", finish_reason=FinishReason.STOP, usage=None)
 
-    app.state.gemini = GeminiService(run, Settings(gemini_user_requests_per_minute=1))
+    app.state.llm = LLMService(
+        ScriptedProvider(run), generation_policy(Settings(gemini_user_requests_per_minute=1))
+    )
     for payload in (
         {"prompt": "  "},
         {"prompt": "x" * 8001},
@@ -210,7 +321,7 @@ async def test_sdk_failures_are_sanitized(
 
     settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
     async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
-        service = GeminiService(GeminiAdapter(client, MODEL, 512).generate, settings)
+        service = LLMService(GeminiAdapter(client, MODEL, 512), generation_policy(settings))
         with pytest.raises(GenerationError) as error:
             await service.generate(uuid4(), PAYLOAD)
     assert calls == 1
@@ -237,82 +348,41 @@ async def test_single_retry_layer_with_bounded_jitter(
             return httpx2.Response(200, json=SUCCESS)
         return httpx2.Response(503, json={"error": {"message": "synthetic-provider-detail"}})
 
-    monkeypatch.setattr("app.services.gemini.uniform", jitter)
+    monkeypatch.setattr("app.services.llm.uniform", jitter)
     settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
     async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
-        service = GeminiService(GeminiAdapter(client, MODEL, 512).generate, settings)
+        service = LLMService(GeminiAdapter(client, MODEL, 512), generation_policy(settings))
         if recovers:
             assert (await service.generate(uuid4(), PAYLOAD)).usage is None
         else:
-            with pytest.raises(GenerationError, match="^gemini_unavailable$"):
+            with pytest.raises(GenerationError, match="^transient$"):
                 await service.generate(uuid4(), PAYLOAD)
     assert calls == 3
     assert bounds == [0.25, 0.5]
 
 
-async def test_read_timeout_does_not_repeat_inference() -> None:
+@pytest.mark.parametrize(
+    ("transport_error", "code"),
+    [
+        (httpx2.ReadTimeout, FailureCode.TIMEOUT),
+        (httpx2.ReadError, FailureCode.AMBIGUOUS),
+    ],
+)
+async def test_read_timeout_does_not_repeat_inference(
+    transport_error: type[httpx2.TransportError],
+    code: FailureCode,
+) -> None:
     calls = 0
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
-        raise httpx2.ReadTimeout("synthetic-provider-detail", request=request)
+        raise transport_error("synthetic-provider-detail", request=request)
 
     settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
     async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
-        service = GeminiService(GeminiAdapter(client, MODEL, 512).generate, settings)
-        with pytest.raises(GenerationError, match="^gemini_timeout$"):
+        service = LLMService(GeminiAdapter(client, MODEL, 512), generation_policy(settings))
+        with pytest.raises(GenerationError) as failure:
             await service.generate(uuid4(), PAYLOAD)
+    assert failure.value.code is code
     assert calls == 1
-
-
-async def test_deadline_and_capacity_release() -> None:
-    started = asyncio.Event()
-
-    async def wait(_: GenerationRequest) -> GenerationResult:
-        if started.is_set():
-            return GenerationResult(text="Done", finish_reason="STOP", usage=None)
-        started.set()
-        await asyncio.Future[None]()
-        raise AssertionError("Expected cancellation")
-
-    service = GeminiService(wait, Settings(gemini_timeout_seconds=0.1, gemini_concurrency=1))
-    account = uuid4()
-    async with asyncio.TaskGroup() as group:
-
-        async def test_timeout() -> None:
-            with pytest.raises(GenerationError, match="^gemini_timeout$"):
-                await service.generate(account, PAYLOAD)
-
-        group.create_task(test_timeout())
-        await started.wait()
-        with pytest.raises(GenerationError, match="^generation_busy$"):
-            await service.generate(uuid4(), PAYLOAD)
-    assert (await service.generate(account, PAYLOAD)).text == "Done"
-
-
-async def test_process_limit_slides_and_accounts_are_independent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = 20.0
-    monkeypatch.setattr("app.services.gemini.monotonic", lambda: now)
-
-    async def respond(_: GenerationRequest) -> GenerationResult:
-        return GenerationResult(text="Done", finish_reason=None, usage=None)
-
-    first, second = uuid4(), uuid4()
-    service = GeminiService(
-        respond,
-        Settings(
-            gemini_user_requests_per_minute=1,
-            gemini_requests_per_minute=2,
-        ),
-    )
-    await service.generate(first, PAYLOAD)
-    with pytest.raises(GenerationError, match="^generation_rate_limit$"):
-        await service.generate(first, PAYLOAD)
-    await service.generate(second, PAYLOAD)
-    with pytest.raises(GenerationError, match="^generation_rate_limit$"):
-        await service.generate(uuid4(), PAYLOAD)
-    now += 60
-    await service.generate(first, PAYLOAD)

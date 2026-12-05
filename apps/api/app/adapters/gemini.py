@@ -7,11 +7,13 @@ from google import genai
 from google.genai import errors, types
 
 from app.core.settings import Settings
-from app.schemas.gemini import (
+from app.schemas.llm import (
     FailureCode,
+    FinishReason,
     GenerationError,
     GenerationRequest,
     GenerationResult,
+    LLMProvider,
     TokenUsage,
 )
 
@@ -71,10 +73,10 @@ def _api_failure(error: errors.APIError) -> GenerationError:
         return GenerationError(FailureCode.QUOTA)
     if error.code == 408:
         return GenerationError(FailureCode.TIMEOUT)
+    if error.code in {500, 502, 503, 504}:
+        return GenerationError(FailureCode.TRANSIENT)
     if error.code >= 500:
-        return GenerationError(
-            FailureCode.UNAVAILABLE, retryable=error.code in {500, 502, 503, 504}
-        )
+        return GenerationError(FailureCode.UNAVAILABLE)
     return GenerationError(FailureCode.REJECTED)
 
 
@@ -120,7 +122,8 @@ def _normalize(response: types.GenerateContentResponse, max_tokens: int) -> Gene
         )
         if usage.output_tokens is not None and usage.output_tokens > max_tokens:
             raise GenerationError(FailureCode.MALFORMED)
-    return GenerationResult(text=text, finish_reason=reason.value if reason else None, usage=usage)
+    finish = FinishReason(reason.value) if reason else None
+    return GenerationResult(text=text, finish_reason=finish, usage=usage)
 
 
 class GeminiAdapter:
@@ -144,10 +147,22 @@ class GeminiAdapter:
         except errors.APIError as error:
             raise _api_failure(error) from None
         except (httpx2.ConnectError, httpx2.ConnectTimeout):
-            raise GenerationError(FailureCode.UNAVAILABLE, retryable=True) from None
-        except httpx2.TimeoutException:
+            raise GenerationError(FailureCode.TRANSIENT) from None
+        except (httpx2.TimeoutException, TimeoutError):
             raise GenerationError(FailureCode.TIMEOUT) from None
         except httpx2.TransportError:
-            raise GenerationError(FailureCode.UNAVAILABLE) from None
+            raise GenerationError(FailureCode.AMBIGUOUS) from None
         except (AttributeError, TypeError, ValueError, KeyError, OverflowError):
             raise GenerationError(FailureCode.MALFORMED) from None
+        except GenerationError:
+            raise
+        except Exception:
+            raise GenerationError(FailureCode.UNEXPECTED) from None
+
+
+@asynccontextmanager
+async def gemini_provider(settings: Settings) -> AsyncIterator[LLMProvider]:
+    if settings.gemini_model is None:
+        raise GenerationError(FailureCode.DISABLED)
+    async with gemini_client(settings) as client:
+        yield GeminiAdapter(client, settings.gemini_model, settings.gemini_max_output_tokens)

@@ -37,7 +37,7 @@ A successful response returns `text`, nullable `finish_reason`, and nullable `us
 
 Authentication errors retain the existing `401`, `403`, and auth-storage `503` contracts. Generation errors use `{"detail":{"code":"...","message":"..."}}`. An incomplete or slow body returns `400` or `408`, an oversized body returns `413`, and an unsupported media type returns `415`. Invalid input and provider safety blocks return `422` with distinct codes. A local rate limit or provider quota returns `429` with distinct codes. At local capacity the endpoint returns `503 generation_busy`. Both local limits include `Retry-After`. A provider timeout returns `504`. Disabled or inaccessible configuration and unavailable provider requests return `503`. Empty, rejected, or malformed provider responses return a sanitized `502`.
 
-See [Gemini setup](GEMINI_SETUP.md) for configuration and the opt-in smoke test.
+The service uses provider-neutral failure categories internally. The Phase 2.1 `gemini_*` and `generation_*` codes remain the browser and API contract. Transient failures that exhaust retries, ambiguous transport failures, and unexpected provider failures all use `503 gemini_unavailable`. See [Gemini setup](GEMINI_SETUP.md) for configuration and the opt-in smoke test.
 
 ## Provisional later contracts
 

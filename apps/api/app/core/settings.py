@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     session_retention_seconds: int = Field(default=2592000, ge=0, le=31536000)
     session_cookie_secure: bool = True
     auth_local_development: bool = False
+    llm_provider: Literal["gemini"] = "gemini"
     gemini_api_key: SecretStr | None = None
     gemini_model: str | None = Field(default=None, pattern=r"^gemini-[a-z0-9][a-z0-9.-]{0,79}$")
     gemini_timeout_seconds: float = Field(default=20, ge=0.1, le=60)

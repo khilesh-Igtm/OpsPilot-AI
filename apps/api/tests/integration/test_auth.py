@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.llm import generation_policy
 from app.core.settings import Settings
 from app.db.database import Database
 from app.db.ownership import OwnerScope
@@ -16,9 +17,10 @@ from app.main import app, lifespan
 from app.models import LoginSession, User
 from app.repositories.auth import AuthRepository
 from app.repositories.users import UserProfile, UserRepository
-from app.schemas.gemini import GenerationRequest, GenerationResult
+from app.schemas.llm import FinishReason, GenerationRequest, GenerationResult
 from app.services.auth import token_hash
-from app.services.gemini import GeminiService
+from app.services.llm import LLMService
+from tests.llm_fixture import ScriptedProvider
 from tests.oidc_fixture import CLIENT_ID, ORIGIN, FakeGoogle
 
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
@@ -278,9 +280,11 @@ async def test_generation_uses_real_session_and_csrf(
         nonlocal calls
         calls += 1
         assert request.prompt == "Synthetic prompt."
-        return GenerationResult(text="Synthetic answer.", finish_reason="STOP", usage=None)
+        return GenerationResult(
+            text="Synthetic answer.", finish_reason=FinishReason.STOP, usage=None
+        )
 
-    app.state.gemini = GeminiService(generate, Settings())
+    app.state.llm = LLMService(ScriptedProvider(generate), generation_policy(Settings()))
     payload = {"prompt": "Synthetic prompt."}
     assert (await client.post(path, json=payload)).status_code == 401
     await success(client, fake)

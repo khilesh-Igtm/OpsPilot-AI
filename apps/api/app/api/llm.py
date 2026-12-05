@@ -7,24 +7,44 @@ from starlette.requests import ClientDisconnect
 
 from app.api.authentication import PRIVATE
 from app.api.authorization import OwnerMutation
-from app.schemas.gemini import FailureCode, GenerationError, GenerationRequest, GenerationResult
-from app.services.gemini import GeminiService
+from app.schemas.llm import FailureCode, GenerationError, GenerationRequest, GenerationResult
+from app.services.llm import LLMService
 
 router = APIRouter(prefix="/api/v1/llm", tags=["generation"])
 MAX_BODY_BYTES = 64 * 1024
-FAILURES: dict[FailureCode, tuple[int, str]] = {
-    FailureCode.DISABLED: (503, "Text generation is not configured."),
-    FailureCode.CREDENTIALS: (503, "Text generation credentials are unavailable."),
-    FailureCode.MODEL: (503, "The configured model is unavailable."),
-    FailureCode.QUOTA: (429, "The text generation provider quota is exhausted."),
-    FailureCode.TIMEOUT: (504, "Text generation timed out."),
-    FailureCode.BLOCKED: (422, "The provider blocked this generation."),
-    FailureCode.EMPTY: (502, "The provider returned no text."),
-    FailureCode.MALFORMED: (502, "The provider returned an unexpected response."),
-    FailureCode.REJECTED: (502, "The provider rejected the generation request."),
-    FailureCode.UNAVAILABLE: (503, "Text generation is temporarily unavailable."),
-    FailureCode.RATE_LIMIT: (429, "Too many generation requests. Try again later."),
-    FailureCode.BUSY: (503, "Text generation is at capacity. Try again shortly."),
+UNAVAILABLE = (503, "gemini_unavailable", "Text generation is temporarily unavailable.")
+FAILURES: dict[FailureCode, tuple[int, str, str]] = {
+    FailureCode.DISABLED: (503, "gemini_disabled", "Text generation is not configured."),
+    FailureCode.CREDENTIALS: (
+        503,
+        "gemini_credentials",
+        "Text generation credentials are unavailable.",
+    ),
+    FailureCode.MODEL: (503, "gemini_model_unavailable", "The configured model is unavailable."),
+    FailureCode.QUOTA: (429, "gemini_quota", "The text generation provider quota is exhausted."),
+    FailureCode.TIMEOUT: (504, "gemini_timeout", "Text generation timed out."),
+    FailureCode.BLOCKED: (422, "gemini_blocked", "The provider blocked this generation."),
+    FailureCode.EMPTY: (502, "gemini_empty", "The provider returned no text."),
+    FailureCode.MALFORMED: (
+        502,
+        "gemini_malformed",
+        "The provider returned an unexpected response.",
+    ),
+    FailureCode.REJECTED: (502, "gemini_rejected", "The provider rejected the generation request."),
+    FailureCode.UNAVAILABLE: UNAVAILABLE,
+    FailureCode.TRANSIENT: UNAVAILABLE,
+    FailureCode.AMBIGUOUS: UNAVAILABLE,
+    FailureCode.UNEXPECTED: UNAVAILABLE,
+    FailureCode.RATE_LIMIT: (
+        429,
+        "generation_rate_limit",
+        "Too many generation requests. Try again later.",
+    ),
+    FailureCode.BUSY: (
+        503,
+        "generation_busy",
+        "Text generation is at capacity. Try again shortly.",
+    ),
 }
 
 
@@ -72,14 +92,14 @@ async def _read_prompt(request: Request) -> GenerationRequest:
     },
 )
 async def generate(request: Request, response: Response, owner: OwnerMutation) -> GenerationResult:
-    service = cast(GeminiService | None, request.app.state.gemini)
+    service = cast(LLMService | None, request.app.state.llm)
     try:
         if service is None:
             raise GenerationError(FailureCode.DISABLED)
         prompt = await _read_prompt(request)
         result = await service.generate(owner.scope.user_id, prompt)
     except GenerationError as error:
-        status, message = FAILURES[error.code]
-        raise _error(status, error.code, message, retry_after=error.retry_after) from None
+        status, code, message = FAILURES[error.code]
+        raise _error(status, code, message, retry_after=error.retry_after) from None
     response.headers.update(PRIVATE)
     return result
