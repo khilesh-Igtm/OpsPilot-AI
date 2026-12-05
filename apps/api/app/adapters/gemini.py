@@ -1,20 +1,26 @@
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from typing import cast
+from uuid import uuid4
 
 import httpx2
 from google import genai
 from google.genai import errors, types
+from pydantic import JsonValue
 
 from app.core.settings import Settings
 from app.schemas.llm import (
+    AssistantTurn,
     FailureCode,
     FinishReason,
     GenerationError,
     GenerationRequest,
     GenerationResult,
-    LLMProvider,
     TokenUsage,
+    ToolCall,
+    ToolLLMProvider,
+    ToolTurnRequest,
 )
 
 BLOCKED_FINISH_REASONS = {
@@ -80,7 +86,7 @@ def _api_failure(error: errors.APIError) -> GenerationError:
     return GenerationError(FailureCode.REJECTED)
 
 
-def _normalize(response: types.GenerateContentResponse, max_tokens: int) -> GenerationResult:
+def _candidate(response: types.GenerateContentResponse) -> types.Candidate:
     if response.prompt_feedback and response.prompt_feedback.block_reason not in {
         None,
         types.BlockedReason.BLOCKED_REASON_UNSPECIFIED,
@@ -103,27 +109,110 @@ def _normalize(response: types.GenerateContentResponse, max_tokens: int) -> Gene
         types.FinishReason.MAX_TOKENS,
     }:
         raise GenerationError(FailureCode.MALFORMED)
+    return candidate
+
+
+def _visible_text(candidate: types.Candidate) -> str:
     parts = candidate.content.parts if candidate.content else None
     text = "".join(part.text or "" for part in parts or [] if not part.thought).strip()
-    if not text:
-        raise GenerationError(FailureCode.EMPTY)
     if len(text) > 32_768:
         raise GenerationError(FailureCode.MALFORMED)
     text.encode("utf-8")
+    return text
 
+
+def _usage(response: types.GenerateContentResponse, limit: int) -> TokenUsage | None:
     metadata = response.usage_metadata
-    usage = None
-    if metadata is not None:
-        usage = TokenUsage(
-            input_tokens=metadata.prompt_token_count,
-            output_tokens=metadata.candidates_token_count,
-            total_tokens=metadata.total_token_count,
-            thinking_tokens=metadata.thoughts_token_count,
-        )
-        if usage.output_tokens is not None and usage.output_tokens > max_tokens:
-            raise GenerationError(FailureCode.MALFORMED)
-    finish = FinishReason(reason.value) if reason else None
-    return GenerationResult(text=text, finish_reason=finish, usage=usage)
+    if metadata is None:
+        return None
+    usage = TokenUsage(
+        input_tokens=metadata.prompt_token_count,
+        output_tokens=metadata.candidates_token_count,
+        total_tokens=metadata.total_token_count,
+        thinking_tokens=metadata.thoughts_token_count,
+    )
+    if usage.output_tokens is not None and usage.output_tokens > limit:
+        raise GenerationError(FailureCode.MALFORMED)
+    return usage
+
+
+def _normalize(response: types.GenerateContentResponse, limit: int) -> GenerationResult:
+    candidate = _candidate(response)
+    if not (text := _visible_text(candidate)):
+        raise GenerationError(FailureCode.EMPTY)
+    reason = candidate.finish_reason
+    return GenerationResult(
+        text=text,
+        finish_reason=FinishReason(reason.value) if reason else None,
+        usage=_usage(response, limit),
+    )
+
+
+def _normalize_turn(response: types.GenerateContentResponse, limit: int) -> AssistantTurn:
+    candidate = _candidate(response)
+    reason = candidate.finish_reason
+    text = _visible_text(candidate)
+    content = candidate.content
+    calls = []
+    continuation = None
+    if content is not None:
+        for part in content.parts or []:
+            if (call := part.function_call) is not None:
+                if not call.name or call.partial_args is not None or call.will_continue is not None:
+                    raise GenerationError(FailureCode.TOOL_CALL)
+                calls.append(
+                    ToolCall(
+                        call.id if call.id is not None else f"local-{uuid4().hex}",
+                        call.name,
+                        cast(dict[str, JsonValue], call.args or {}),
+                    )
+                )
+        if calls:
+            if content.role not in {None, "model"}:
+                raise GenerationError(FailureCode.TOOL_CALL)
+            original = content.model_copy(update={"role": "model"})
+            continuation = original.model_dump_json(exclude_none=True).encode("utf-8")
+            if len(continuation) > 65_536:
+                raise GenerationError(FailureCode.TOOL_CALL)
+    if not text and not calls:
+        raise GenerationError(FailureCode.EMPTY)
+    return AssistantTurn(
+        text,
+        FinishReason(reason.value) if reason else None,
+        _usage(response, limit),
+        tuple(calls),
+        continuation,
+    )
+
+
+def _tool_contents(request: ToolTurnRequest) -> list[types.Content]:
+    contents = [types.Content(role="user", parts=[types.Part(text=request.prompt)])]
+    for exchange in request.history:
+        if exchange.assistant.continuation is None:
+            raise GenerationError(FailureCode.TOOL_CALL)
+        original = types.Content.model_validate_json(exchange.assistant.continuation)
+        originals = [part.function_call for part in original.parts or [] if part.function_call]
+        parts = []
+        for native, call, result in zip(
+            originals, exchange.assistant.calls, exchange.results, strict=True
+        ):
+            if (
+                (result.call_id, result.name) != (call.call_id, call.name)
+                or native.name != call.name
+                or (native.id is not None and native.id != call.call_id)
+            ):
+                raise GenerationError(FailureCode.TOOL_CALL)
+            parts.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=native.id,
+                        name=result.name,
+                        response={"output": result.output},
+                    )
+                )
+            )
+        contents.extend([original, types.Content(role="user", parts=parts)])
+    return contents
 
 
 class GeminiAdapter:
@@ -133,17 +222,60 @@ class GeminiAdapter:
         self._max_tokens = max_tokens
 
     async def generate(self, request: GenerationRequest) -> GenerationResult:
+        return await self._attempt(
+            request.prompt,
+            self._config(self._max_tokens),
+            lambda response: _normalize(response, self._max_tokens),
+        )
+
+    def _config(
+        self, limit: int, tools: types.ToolListUnion | None = None
+    ) -> types.GenerateContentConfig:
+        return types.GenerateContentConfig(
+            candidate_count=1,
+            max_output_tokens=limit,
+            tools=tools,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+
+    async def generate_tool_turn(self, request: ToolTurnRequest) -> AssistantTurn:
+        limit = min(self._max_tokens, request.max_output_tokens)
+        try:
+            contents = _tool_contents(request)
+            config = self._config(
+                limit,
+                [
+                    types.Tool(
+                        function_declarations=[
+                            types.FunctionDeclaration(
+                                name=tool.name,
+                                description=tool.description,
+                                parameters_json_schema=tool.arguments_schema,
+                            )
+                            for tool in request.tools
+                        ]
+                    )
+                ],
+            )
+        except (ValueError, TypeError):
+            raise GenerationError(FailureCode.TOOL_CALL) from None
+        return await self._attempt(
+            contents, config, lambda response: _normalize_turn(response, limit)
+        )
+
+    async def _attempt[T](
+        self,
+        contents: str | list[types.Content],
+        config: types.GenerateContentConfig,
+        normalize: Callable[[types.GenerateContentResponse], T],
+    ) -> T:
         try:
             response = await self._client.models.generate_content(
                 model=self._model,
-                contents=request.prompt,
-                config=types.GenerateContentConfig(
-                    candidate_count=1,
-                    max_output_tokens=self._max_tokens,
-                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                ),
+                contents=contents,
+                config=config,
             )
-            return _normalize(response, self._max_tokens)
+            return normalize(response)
         except errors.APIError as error:
             raise _api_failure(error) from None
         except (httpx2.ConnectError, httpx2.ConnectTimeout):
@@ -161,7 +293,7 @@ class GeminiAdapter:
 
 
 @asynccontextmanager
-async def gemini_provider(settings: Settings) -> AsyncIterator[LLMProvider]:
+async def gemini_provider(settings: Settings) -> AsyncIterator[ToolLLMProvider]:
     if settings.gemini_model is None:
         raise GenerationError(FailureCode.DISABLED)
     async with gemini_client(settings) as client:

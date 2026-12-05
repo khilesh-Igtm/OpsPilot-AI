@@ -10,6 +10,7 @@
 2. Agent core: model adapter, typed tool registry, mock tools, durable checkpoints, run events, approval lifecycle. Test failures before real integrations.
 2.1 Gemini text generation: async adapter, configurable model, authenticated API, and bounded execution.
 2.2 Typed LLM provider contract with Gemini lifecycle injection and shared execution policy.
+2.3 Native tool proposals, a bounded read-only registry and execution loop, and synthetic smoke verification.
 3. Gmail/Calendar integrations: evaluate hosted Google Workspace MCP first, confirm transport and data handling, then implement narrow scopes, reads, previews, approved writes, and uncertain result handling. Use synthetic tests until provider requirements are verified.
 4. Voice UX, dashboard, execution history, usability and end-to-end tests.
 5. Deployment, security review, consent verification, cost/latency measurement and customer validation.

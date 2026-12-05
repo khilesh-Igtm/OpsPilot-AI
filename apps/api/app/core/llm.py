@@ -3,7 +3,9 @@ from contextlib import asynccontextmanager
 
 from app.adapters.gemini import gemini_provider
 from app.core.settings import Settings
+from app.services.demo_tools import demo_registry
 from app.services.llm import GenerationPolicy, LLMService
+from app.services.tool_runner import ToolRunner
 
 
 def generation_policy(settings: Settings) -> GenerationPolicy:
@@ -26,4 +28,5 @@ async def configured_llm(settings: Settings) -> AsyncIterator[LLMService | None]
         yield None
         return
     async with gemini_provider(settings) as provider:
-        yield LLMService(provider, generation_policy(settings))
+        runner = ToolRunner(demo_registry(), max_output_tokens=settings.gemini_max_output_tokens)
+        yield LLMService(provider, generation_policy(settings), tool_runner=runner)

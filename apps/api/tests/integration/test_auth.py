@@ -17,9 +17,17 @@ from app.main import app, lifespan
 from app.models import LoginSession, User
 from app.repositories.auth import AuthRepository
 from app.repositories.users import UserProfile, UserRepository
-from app.schemas.llm import FinishReason, GenerationRequest, GenerationResult
+from app.schemas.llm import (
+    AssistantTurn,
+    FinishReason,
+    GenerationRequest,
+    GenerationResult,
+    ToolTurnRequest,
+)
 from app.services.auth import token_hash
+from app.services.demo_tools import demo_registry
 from app.services.llm import LLMService
+from app.services.tool_runner import ToolRunner
 from tests.llm_fixture import ScriptedProvider
 from tests.oidc_fixture import CLIENT_ID, ORIGIN, FakeGoogle
 
@@ -269,11 +277,12 @@ async def mutation_headers(client: httpx2.AsyncClient) -> dict[str, str]:
     return {"origin": ORIGIN, "x-csrf-token": response.json()["csrf_token"]}
 
 
+@pytest.mark.parametrize("path", ["/api/v1/llm/generate", "/api/v1/llm/tools/generate"])
 async def test_generation_uses_real_session_and_csrf(
     auth: tuple[httpx2.AsyncClient, FakeGoogle],
+    path: str,
 ) -> None:
     client, fake = auth
-    path = "/api/v1/llm/generate"
     calls = 0
 
     async def generate(request: GenerationRequest) -> GenerationResult:
@@ -284,12 +293,24 @@ async def test_generation_uses_real_session_and_csrf(
             text="Synthetic answer.", finish_reason=FinishReason.STOP, usage=None
         )
 
-    app.state.llm = LLMService(ScriptedProvider(generate), generation_policy(Settings()))
+    class ToolReady(ScriptedProvider):
+        async def generate_tool_turn(self, request: ToolTurnRequest) -> AssistantTurn:
+            result = await self.generate(GenerationRequest(prompt=request.prompt))
+            return AssistantTurn(result.text, result.finish_reason, result.usage)
+
+    app.state.llm = LLMService(
+        ToolReady(generate),
+        generation_policy(Settings()),
+        tool_runner=ToolRunner(demo_registry(), max_output_tokens=512),
+    )
     payload = {"prompt": "Synthetic prompt."}
     assert (await client.post(path, json=payload)).status_code == 401
     await success(client, fake)
     assert (await client.post(path, json=payload, headers={"origin": ORIGIN})).status_code == 403
     headers = await mutation_headers(client)
+    assert (
+        await client.post(path, json=payload, headers=headers | {"origin": "https://other.test"})
+    ).status_code == 403
     assert (await client.post(path, json=payload, headers=headers)).status_code == 200
     assert (await client.post(LOGOUT, headers=headers)).status_code == 204
     assert (await client.post(path, json=payload, headers=headers)).status_code == 401

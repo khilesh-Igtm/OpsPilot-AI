@@ -39,6 +39,14 @@ Authentication errors retain the existing `401`, `403`, and auth-storage `503` c
 
 The service uses provider-neutral failure categories internally. The Phase 2.1 `gemini_*` and `generation_*` codes remain the browser and API contract. Transient failures that exhaust retries, ambiguous transport failures, and unexpected provider failures all use `503 gemini_unavailable`. See [Gemini setup](GEMINI_SETUP.md) for configuration and the opt-in smoke test.
 
+## Text generation with read-only tools
+
+`POST /api/v1/llm/tools/generate` uses the text route's authentication, exact Origin, CSRF proof, JSON prompt limits and no-store response policy. The service shares rate and concurrency limits with the text route. It exposes `get_current_time` in UTC and `calculate` for bounded addition, subtraction, multiplication and division. The request accepts only the prompt.
+
+A successful response returns final `text`, nullable `finish_reason` and final-call `usage`, plus an ordered `tools_executed` array of names. The array may be empty if the model answers directly. Arguments, tool outputs, call IDs and intermediate model turns stay inside the run.
+
+The route uses the same sanitized generation failures as the text route. Tool-specific errors are `502 tool_invalid_call`, `502 tool_denied`, `422 tool_invalid_arguments`, `502 tool_execution_failed`, `504 tool_timeout`, and `422 tool_budget_exhausted`. An overall deadline returns `504 gemini_timeout`. A batch rejected during preflight executes none of its calls. A runtime tool failure ends the run and may follow earlier completed read-only calls.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

@@ -1,5 +1,7 @@
 import asyncio
 from collections import Counter, deque
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from logging import getLogger
 from math import ceil
@@ -8,12 +10,17 @@ from time import monotonic
 from uuid import UUID
 
 from app.schemas.llm import (
+    AssistantTurn,
     FailureCode,
     GenerationError,
     GenerationRequest,
     GenerationResult,
     LLMProvider,
+    ToolLLMProvider,
+    ToolRunResult,
+    ToolTurnRequest,
 )
+from app.services.tool_runner import ToolRunner
 
 logger = getLogger("opspilot.llm")
 
@@ -30,9 +37,16 @@ class GenerationPolicy:
 
 
 class LLMService:
-    def __init__(self, provider: LLMProvider, policy: GenerationPolicy) -> None:
+    def __init__(
+        self,
+        provider: LLMProvider,
+        policy: GenerationPolicy,
+        *,
+        tool_runner: ToolRunner | None = None,
+    ) -> None:
         self._provider = provider
         self._policy = policy
+        self._tool_runner = tool_runner
         self._in_flight = 0
         self._admissions: deque[tuple[float, UUID]] = deque()
         self._by_account: Counter[UUID] = Counter()
@@ -59,23 +73,39 @@ class LLMService:
         self._by_account[account] += 1
         self._in_flight += 1
 
-    async def generate(self, account: UUID, request: GenerationRequest) -> GenerationResult:
+    @asynccontextmanager
+    async def _admitted(self, account: UUID) -> AsyncIterator[None]:
         # Admission and release have no await. One service belongs to one worker event loop.
         self._admit(account)
         try:
             async with asyncio.timeout(self._policy.timeout_seconds):
-                return await self._generate_with_retries(request)
+                yield
         except TimeoutError:
             raise GenerationError(FailureCode.TIMEOUT) from None
         finally:
             self._in_flight -= 1
 
-    async def _generate_with_retries(self, request: GenerationRequest) -> GenerationResult:
+    async def generate(self, account: UUID, request: GenerationRequest) -> GenerationResult:
+        async with self._admitted(account):
+            return await self._retry(lambda: self._provider.generate(request))
+
+    async def run_tools(self, account: UUID, request: GenerationRequest) -> ToolRunResult:
+        provider = self._provider
+        if self._tool_runner is None or not isinstance(provider, ToolLLMProvider):
+            raise GenerationError(FailureCode.DISABLED)
+
+        async def infer(make_request: Callable[[], ToolTurnRequest]) -> AssistantTurn:
+            return await self._retry(lambda: provider.generate_tool_turn(make_request()))
+
+        async with self._admitted(account):
+            return await self._tool_runner.run(request, infer)
+
+    async def _retry[T](self, attempt_once: Callable[[], Awaitable[T]]) -> T:
         attempt = 1
         delay = self._policy.retry_base_seconds
         while True:
             try:
-                return await self._provider.generate(request)
+                return await attempt_once()
             except GenerationError as error:
                 if not error.retryable or attempt == self._policy.max_attempts:
                     raise GenerationError(error.code) from None

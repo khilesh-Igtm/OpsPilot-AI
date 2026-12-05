@@ -36,6 +36,18 @@ uv run --locked python -m app.gemini_smoke --live
 
 The explicit flag permits real inference against a synthetic prompt. The command prints a success message or a fixed error code. Automated tests substitute SDK HTTP transport and require no Gemini key.
 
+## Verify native tool calling
+
+With the same key and a Gemini model that supports native function calling, run the tool smoke command from the API directory. It asks the model to add synthetic numbers, requires a completed calculator execution and verifies that final text contains the correct result.
+
+```powershell
+uv run --locked python -m app.tool_smoke --live
+```
+
+For Compose, use `docker compose exec -T api .venv/bin/python -m app.tool_smoke --live`. The command prints a fixed diagnostic on failure. If Gemini answers directly, the API may return a valid text-only result and the smoke command still fails because it did not verify tool execution.
+
+The tool route allows three execution rounds, six calls, and an 8,192-token output allowance across all provider attempts. Each attempt also uses the configured Gemini output cap and shares the existing overall timeout. Tools have two-second execution deadlines and 2 KiB JSON limits per argument object or result. A `tool_invalid_call` points to malformed or duplicate calls. A `tool_denied` points to a name outside the read-only allowlist. A `tool_budget_exhausted` means the run hit an execution or output budget. When diagnosing any of these, use the synthetic smoke command and the fixed error code.
+
 ## Debugging
 
 - `gemini_disabled`. Check that the API process received both Gemini settings. Restart it after editing environment values.

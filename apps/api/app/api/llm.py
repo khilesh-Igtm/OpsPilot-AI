@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import cast
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -7,7 +9,13 @@ from starlette.requests import ClientDisconnect
 
 from app.api.authentication import PRIVATE
 from app.api.authorization import OwnerMutation
-from app.schemas.llm import FailureCode, GenerationError, GenerationRequest, GenerationResult
+from app.schemas.llm import (
+    FailureCode,
+    GenerationError,
+    GenerationRequest,
+    GenerationResult,
+    ToolRunResult,
+)
 from app.services.llm import LLMService
 
 router = APIRouter(prefix="/api/v1/llm", tags=["generation"])
@@ -45,6 +53,12 @@ FAILURES: dict[FailureCode, tuple[int, str, str]] = {
         "generation_busy",
         "Text generation is at capacity. Try again shortly.",
     ),
+    FailureCode.TOOL_CALL: (502, "tool_invalid_call", "The model returned an invalid tool call."),
+    FailureCode.TOOL_DENIED: (502, "tool_denied", "The requested tool is unavailable."),
+    FailureCode.TOOL_ARGUMENTS: (422, "tool_invalid_arguments", "The tool rejected its arguments."),
+    FailureCode.TOOL_EXECUTION: (502, "tool_execution_failed", "Tool execution failed."),
+    FailureCode.TOOL_TIMEOUT: (504, "tool_timeout", "Tool execution timed out."),
+    FailureCode.TOOL_BUDGET: (422, "tool_budget_exhausted", "The tool run exhausted its budget."),
 }
 
 
@@ -82,24 +96,36 @@ async def _read_prompt(request: Request) -> GenerationRequest:
         ) from None
 
 
-@router.post(
-    "/generate",
-    openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {"application/json": {"schema": GenerationRequest.model_json_schema()}},
-        },
+REQUEST_SCHEMA = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": GenerationRequest.model_json_schema()}},
     },
-)
-async def generate(request: Request, response: Response, owner: OwnerMutation) -> GenerationResult:
+}
+
+
+@contextmanager
+def _generation(request: Request, response: Response) -> Iterator[LLMService]:
     service = cast(LLMService | None, request.app.state.llm)
     try:
         if service is None:
             raise GenerationError(FailureCode.DISABLED)
-        prompt = await _read_prompt(request)
-        result = await service.generate(owner.scope.user_id, prompt)
+        yield service
     except GenerationError as error:
         status, code, message = FAILURES[error.code]
         raise _error(status, code, message, retry_after=error.retry_after) from None
     response.headers.update(PRIVATE)
-    return result
+
+
+@router.post("/generate", openapi_extra=REQUEST_SCHEMA)
+async def generate(request: Request, response: Response, owner: OwnerMutation) -> GenerationResult:
+    with _generation(request, response) as service:
+        return await service.generate(owner.scope.user_id, await _read_prompt(request))
+
+
+@router.post("/tools/generate", openapi_extra=REQUEST_SCHEMA)
+async def generate_with_tools(
+    request: Request, response: Response, owner: OwnerMutation
+) -> ToolRunResult:
+    with _generation(request, response) as service:
+        return await service.run_tools(owner.scope.user_id, await _read_prompt(request))

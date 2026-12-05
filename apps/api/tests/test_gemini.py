@@ -24,7 +24,9 @@ from app.schemas.llm import (
     GenerationResult,
 )
 from app.services.auth import csrf_token
+from app.services.demo_tools import demo_registry
 from app.services.llm import LLMService
+from app.services.tool_runner import ToolRunner
 from tests.llm_fixture import ScriptedProvider
 
 pytestmark = pytest.mark.anyio
@@ -385,4 +387,110 @@ async def test_read_timeout_does_not_repeat_inference(
         with pytest.raises(GenerationError) as failure:
             await service.generate(uuid4(), PAYLOAD)
     assert failure.value.code is code
+    assert calls == 1
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_native_calls_keep_signatures_ids_order_and_json_results(
+    api: httpx2.AsyncClient,
+    mutation_headers: dict[str, str],
+    mixed: bool,
+) -> None:
+    parts: list[dict[str, object]] = [
+        {"text": "Hidden reasoning", "thought": True, "thoughtSignature": "dGhvdWdodA=="},
+        {
+            "functionCall": {
+                "id": "provider-call",
+                "name": "calculate",
+                "args": {"left": 23, "right": 19, "operator": "add"},
+            },
+            "thoughtSignature": "c2lnbmF0dXJl",
+        },
+        {"functionCall": {"name": "get_current_time", "args": {}}},
+    ]
+    if mixed:
+        parts.insert(1, {"text": "That requires a calculation. "})
+    model_content = {"role": "model", "parts": parts}
+    calls = 0
+    request_bodies: list[dict[str, object]] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path.endswith(":generateContent")
+        body = json.loads(request.content)
+        request_bodies.append(body)
+        tools = body["tools"][0]["functionDeclarations"]
+        assert [tool["name"] for tool in tools] == ["get_current_time", "calculate"]
+        assert tools[1]["parameters_json_schema"]["additionalProperties"] is False
+        assert body["generationConfig"]["maxOutputTokens"] == 512
+        if calls == 1:
+            assert len(body["contents"]) == 1
+            return httpx2.Response(
+                200,
+                json={"candidates": [{"finishReason": "STOP", "content": model_content}]},
+            )
+        assert body["contents"][1] == model_content
+        assert body["contents"][2]["role"] == "user"
+        results = body["contents"][2]["parts"]
+        assert results[0]["functionResponse"] == {
+            "id": "provider-call",
+            "name": "calculate",
+            "response": {"output": {"value": 42}},
+        }
+        clock = results[1]["functionResponse"]
+        assert "id" not in clock and clock["name"] == "get_current_time"
+        assert clock["response"]["output"]["utc"].endswith("+00:00")
+        return httpx2.Response(200, json=SUCCESS)
+
+    settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
+    async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
+        app.state.llm = LLMService(
+            GeminiAdapter(client, MODEL, 512),
+            generation_policy(settings),
+            tool_runner=ToolRunner(demo_registry(), max_output_tokens=512),
+        )
+        response = await api.post(
+            "/api/v1/llm/tools/generate",
+            json={"prompt": "Synthetic"},
+            headers=mutation_headers,
+        )
+    assert response.status_code == 200, (response.json(), request_bodies)
+    assert calls == 2
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "text": "Done",
+        "finish_reason": "STOP",
+        "usage": None,
+        "tools_executed": ["calculate", "get_current_time"],
+    }
+
+
+@pytest.mark.parametrize("finish", ["STOP", "SAFETY"])
+async def test_native_tool_endpoint_text_only_and_blocked(finish: str) -> None:
+    calls = 0
+
+    def respond(_: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(
+            200,
+            json={
+                "candidates": [{"finishReason": finish, "content": {"parts": [{"text": "Done"}]}}],
+            },
+        )
+
+    settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
+    async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
+        service = LLMService(
+            GeminiAdapter(client, MODEL, 512),
+            generation_policy(settings),
+            tool_runner=ToolRunner(demo_registry(), max_output_tokens=512),
+        )
+        if finish == "STOP":
+            result = await service.run_tools(uuid4(), PAYLOAD)
+            assert result.text == "Done" and not result.tools_executed
+        else:
+            with pytest.raises(GenerationError, match="^blocked$"):
+                await service.run_tools(uuid4(), PAYLOAD)
     assert calls == 1

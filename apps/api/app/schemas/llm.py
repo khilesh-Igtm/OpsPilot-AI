@@ -1,7 +1,8 @@
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, WithJsonSchema, field_validator
 
 MAX_PROMPT_CHARS = 8_000
 
@@ -47,6 +48,61 @@ class LLMProvider(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ToolDefinition:
+    name: str
+    description: str
+    arguments_schema: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    call_id: str
+    name: str
+    arguments: dict[str, JsonValue] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantTurn:
+    text: str = field(repr=False)
+    finish_reason: FinishReason | None = None
+    usage: TokenUsage | None = None
+    calls: tuple[ToolCall, ...] = ()
+    continuation: bytes | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    call_id: str
+    name: str
+    output: dict[str, JsonValue] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolExchange:
+    assistant: AssistantTurn
+    results: tuple[ToolResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolTurnRequest:
+    prompt: str = field(repr=False)
+    tools: tuple[ToolDefinition, ...]
+    history: tuple[ToolExchange, ...] = field(repr=False)
+    max_output_tokens: int
+
+
+class ToolRunResult(GenerationResult):
+    tools_executed: tuple[str, ...]
+
+
+@runtime_checkable
+class ToolLLMProvider(LLMProvider, Protocol):
+    async def generate_tool_turn(self, request: ToolTurnRequest) -> AssistantTurn:
+        """Make one inference attempt without executing any tool."""
+        ...
+
+
 class FailureCode(StrEnum):
     DISABLED = "disabled"
     CREDENTIALS = "credentials"
@@ -63,6 +119,12 @@ class FailureCode(StrEnum):
     UNEXPECTED = "unexpected"
     RATE_LIMIT = "rate_limit"
     BUSY = "busy"
+    TOOL_CALL = "tool_call"
+    TOOL_DENIED = "tool_denied"
+    TOOL_ARGUMENTS = "tool_arguments"
+    TOOL_EXECUTION = "tool_execution"
+    TOOL_TIMEOUT = "tool_timeout"
+    TOOL_BUDGET = "tool_budget"
 
 
 class GenerationError(Exception):
