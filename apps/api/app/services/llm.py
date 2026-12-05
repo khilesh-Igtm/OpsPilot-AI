@@ -74,12 +74,13 @@ class LLMService:
         self._in_flight += 1
 
     @asynccontextmanager
-    async def _admitted(self, account: UUID) -> AsyncIterator[None]:
+    async def _admitted(self, account: UUID) -> AsyncIterator[float]:
         # Admission and release have no await. One service belongs to one worker event loop.
         self._admit(account)
         try:
-            async with asyncio.timeout(self._policy.timeout_seconds):
-                yield
+            deadline = asyncio.get_running_loop().time() + self._policy.timeout_seconds
+            async with asyncio.timeout_at(deadline):
+                yield deadline
         except TimeoutError:
             raise GenerationError(FailureCode.TIMEOUT) from None
         finally:
@@ -97,8 +98,8 @@ class LLMService:
         async def infer(make_request: Callable[[], ToolTurnRequest]) -> AssistantTurn:
             return await self._retry(lambda: provider.generate_tool_turn(make_request()))
 
-        async with self._admitted(account):
-            return await self._tool_runner.run(request, infer)
+        async with self._admitted(account) as deadline:
+            return await self._tool_runner.run(request, infer, deadline=deadline)
 
     async def _retry[T](self, attempt_once: Callable[[], Awaitable[T]]) -> T:
         attempt = 1

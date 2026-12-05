@@ -1,13 +1,17 @@
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from langsmith import tracing_context
+from langsmith.utils import tracing_is_enabled
 from pydantic import BaseModel, JsonValue
 
+from app.core.settings import Settings
 from app.schemas.llm import (
     AssistantTurn,
     FailureCode,
@@ -15,13 +19,15 @@ from app.schemas.llm import (
     GenerationError,
     GenerationRequest,
     GenerationResult,
+    TokenUsage,
     ToolCall,
     ToolTurnRequest,
 )
 from app.services.demo_tools import demo_registry
 from app.services.llm import LLMService
-from app.services.tool_runner import ToolRunner
+from app.services.tool_runner import KnownUsage, ToolRunner
 from app.services.tools import ToolPolicy, ToolRegistry
+from app.tool_smoke import smoke
 from tests.test_llm import POLICY
 
 pytestmark = pytest.mark.anyio
@@ -277,3 +283,136 @@ async def test_cancellation_or_overall_deadline_releases_shared_capacity(cancel:
             await task
     assert stopped.is_set()
     assert (await service.generate(uuid4(), PROMPT)).text == "text"
+
+
+async def test_graph_completes_three_rounds_and_distinguishes_unknown_usage() -> None:
+    runner = ToolRunner(demo_registry(), max_output_tokens=100)
+    turns = ToolProvider(
+        GenerationError(FailureCode.TRANSIENT),
+        AssistantTurn("", usage=TokenUsage(input_tokens=0), calls=(CALC,)),
+        AssistantTurn("", calls=(CLOCK,)),
+        AssistantTurn(
+            "", usage=TokenUsage(input_tokens=12), calls=(replace(CALC, call_id="third"),)
+        ),
+        replace(FINAL, usage=TokenUsage(output_tokens=0)),
+    )
+
+    async def infer(make_request: Callable[[], ToolTurnRequest]) -> AssistantTurn:
+        try:
+            return await turns.generate_tool_turn(make_request())
+        except GenerationError as error:
+            assert error.retryable
+            return await turns.generate_tool_turn(make_request())
+
+    state = await runner._run_graph(PROMPT, infer, deadline=asyncio.get_running_loop().time() + 5)
+    assert state["status"] == "done"
+    assert state["rounds"] == state["calls"] == 3
+    assert state["seen"] == {"call-add", "call-time", "third"}
+    assert state["pending"] is None
+    assert state["attempts"] == 5
+    assert state["remaining_tokens"] == 8192 - 500
+    assert state["usage"] == KnownUsage(
+        input_tokens=12, output_tokens=0, input_reports=2, output_reports=1
+    )
+    assert KnownUsage().record(TokenUsage(input_tokens=0)) == KnownUsage(
+        input_tokens=0, input_reports=1
+    )
+    assert KnownUsage().record(TokenUsage()) == KnownUsage()
+    assert state["final"] is not None
+    assert state["final"].usage == TokenUsage(output_tokens=0)
+    assert state["final"].tools_executed == ("calculate", "get_current_time", "calculate")
+    assert turns.requests[0].history == turns.requests[1].history == ()
+    assert [len(request.history) for request in turns.requests] == [0, 0, 1, 2, 3]
+
+
+async def test_compiled_graph_isolates_concurrent_accounts() -> None:
+    both_started = asyncio.Event()
+
+    class ConcurrentProvider(ToolProvider):
+        async def generate_tool_turn(self, request: ToolTurnRequest) -> AssistantTurn:
+            value = int(request.prompt)
+            if not request.history:
+                self.requests.append(request)
+                if len(self.requests) == 2:
+                    both_started.set()
+                await both_started.wait()
+                return AssistantTurn(
+                    "",
+                    calls=(
+                        ToolCall(
+                            "shared",
+                            "calculate",
+                            {
+                                "left": value,
+                                "right": 1,
+                                "operator": "add",
+                            },
+                        ),
+                    ),
+                    continuation=request.prompt.encode(),
+                )
+            (exchange,) = request.history
+            (result,) = exchange.results
+            assert exchange.assistant.continuation == request.prompt.encode()
+            assert result.call_id == "shared"
+            assert result.output == {"value": float(value + 1)}
+            return AssistantTurn(str(value + 1))
+
+    service = LLMService(
+        ConcurrentProvider(),
+        replace(POLICY, concurrency=2, requests_per_minute=2, timeout_seconds=5),
+        tool_runner=ToolRunner(demo_registry(), max_output_tokens=100),
+    )
+    first, second = await asyncio.gather(
+        service.run_tools(uuid4(), GenerationRequest(prompt="10")),
+        service.run_tools(uuid4(), GenerationRequest(prompt="20")),
+    )
+    assert (first.text, second.text) == ("11", "21")
+
+
+async def test_graph_recursion_has_controlled_error_and_releases_capacity() -> None:
+    provider = ToolProvider(AssistantTurn("", calls=(CALC,)), FINAL)
+    service = LLMService(
+        provider,
+        POLICY,
+        tool_runner=ToolRunner(demo_registry(), max_output_tokens=100, recursion_limit=1),
+    )
+    with pytest.raises(GenerationError, match="^tool_budget$"):
+        await service.run_tools(uuid4(), PROMPT)
+    assert len(provider.requests) == 1
+    assert (await service.generate(uuid4(), PROMPT)).text == "text"
+
+
+async def test_graph_suppresses_external_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+
+    async def provider_turn() -> AssistantTurn:
+        assert not tracing_is_enabled()
+        return FINAL
+
+    with tracing_context(enabled=True):
+        assert tracing_is_enabled()
+        service = LLMService(
+            ToolProvider(provider_turn),
+            POLICY,
+            tool_runner=ToolRunner(demo_registry(), max_output_tokens=100),
+        )
+        assert (await service.run_tools(uuid4(), PROMPT)).text == "42"
+        assert tracing_is_enabled()
+
+
+async def test_tool_smoke_exercises_graph(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    provider = ToolProvider(AssistantTurn("", calls=(CALC,)), FINAL)
+
+    @asynccontextmanager
+    async def configured(_: Settings) -> AsyncIterator[LLMService]:
+        yield LLMService(
+            provider, POLICY, tool_runner=ToolRunner(demo_registry(), max_output_tokens=100)
+        )
+
+    monkeypatch.setattr("app.tool_smoke.configured_llm", configured)
+    await smoke()
+    assert "Verified calculator execution" in capsys.readouterr().out
+    assert provider.requests[1].history[0].results[0].output == {"value": 42.0}
