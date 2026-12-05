@@ -45,7 +45,7 @@ The service uses provider-neutral failure categories internally. The Phase 2.1 `
 
 A successful response returns final `text`, nullable `finish_reason` and final-call `usage`, plus an ordered `tools_executed` array of names. The array may be empty if the model answers directly. Arguments, tool outputs, call IDs and intermediate model turns stay inside the run.
 
-The route uses the same sanitized generation failures as the text route. Tool-specific errors are `502 tool_invalid_call`, `502 tool_denied`, `422 tool_invalid_arguments`, `502 tool_execution_failed`, `504 tool_timeout`, and `422 tool_budget_exhausted`. An overall deadline returns `504 gemini_timeout`. A batch rejected during preflight executes none of its calls. A runtime tool failure ends the run and may follow earlier completed read-only calls.
+The route uses the same sanitized generation failures as the text route. Tool-specific errors are `502 tool_invalid_call`, `502 tool_denied`, `422 tool_invalid_arguments`, `502 tool_execution_failed`, `504 tool_timeout`, and `422 tool_budget_exhausted`. The budget error also covers the internal graph step ceiling. An overall deadline returns `504 gemini_timeout`. A batch rejected during preflight executes none of its calls. A runtime tool failure ends the run and may follow earlier completed read-only calls. Internal cumulative usage stays within the request and the response continues to show final-call usage.
 
 ## Provisional later contracts
 

@@ -2,7 +2,7 @@
 ## Components
 OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
 
-Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Phase 1.3.2 adds Google OIDC and server-side sessions. Every session and resource belongs to an individual account. The agent phase adds a PostgreSQL-backed executor and a replaceable typed Gemini adapter. LangGraph adoption depends on a restart and replay prototype. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
+Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Phase 1.3.2 adds Google OIDC and server-side sessions. Every session and resource belongs to an individual account. Phase 2.4 runs read-only tool calls through an in-memory LangGraph graph. A future PostgreSQL-backed executor still needs restart and replay validation. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.
 
 Each configured API process creates one SQLAlchemy engine during lifespan startup. The engine establishes connections on demand and owns the pool. A request or concurrent task takes its own session. Services and units of work own transactions, and session cleanup rolls back pending work. The process disposes its engine on shutdown. The browser independently calls the same-origin `/api/health` and `/api/ready` proxies. FastAPI probes PostgreSQL with a bounded `SELECT 1`. Schema checks run through Alembic.
 
@@ -42,8 +42,13 @@ The browser rechecks on mount, focus, visibility restore, cached history restore
 
 The FastAPI text endpoint checks the existing session, Origin, and CSRF proof, validates a bounded JSON body, and calls `LLMService` after the identity query completes. The service owns a process-local concurrency slot, deadline, and retry policy around the async `LLMProvider` protocol. Lifespan selects and closes the configured Gemini adapter. The route translates neutral failures to the established HTTP contract. The only returned generation data is normalized text, finish reason, and available usage counts. See the [provider contract ADR](adr/0015-llm-provider-contract.md).
 
+## Tool graph
+
+FastAPI finishes the authentication database work before the LLM service admits the run. The service holds one shared concurrency slot and sets one monotonic deadline across inference, retries and tool execution. At startup the configured service compiles one `StateGraph`. Each invocation starts with fresh typed state and supplies the inference callback through request-local runtime context.
+
+`START` enters `infer`. A final text response or a controlled failure routes to `END`. A response with pending calls routes to `execute`. The tool registry preflights the entire batch against typed schemas and read-only policies. Successful execution appends the ordered assistant turn and correlated results, including opaque Gemini continuation bytes, before routing back to `infer`. Failed execution ends the run. Only the inference call can retry, with the same history and a fresh token reservation. See the [read-only tool calling ADR](adr/0016-read-only-tool-calling.md) and [request-scoped graph ADR](adr/0017-request-scoped-langgraph.md).
+
 ## Boundaries and lifecycle
-Phase 2.3 adds a request-local `ToolRunner` under the existing LLM admission and deadline. The Gemini adapter translates native calls and keeps continuation metadata. The backend registry checks every call against typed schemas and read-only policies, then executes calls sequentially. A retry at the inference boundary reuses completed results. See the [read-only tool calling ADR](adr/0016-read-only-tool-calling.md).
 
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 
