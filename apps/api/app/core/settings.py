@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = True
     auth_local_development: bool = False
     llm_provider: Literal["gemini"] = "gemini"
+    demo_mode: bool = False
+    checkpoint_key: SecretStr | None = None
+    run_retention_seconds: int = Field(default=3600, ge=120, le=86400)
     gemini_api_key: SecretStr | None = None
     gemini_model: str | None = Field(default=None, pattern=r"^gemini-[a-z0-9][a-z0-9.-]{0,79}$")
     gemini_timeout_seconds: float = Field(default=20, ge=0.1, le=60)
@@ -88,6 +91,21 @@ class Settings(BaseSettings):
         if self.gemini_user_requests_per_minute > self.gemini_requests_per_minute:
             raise ValueError("Gemini account rate limit cannot exceed the process rate limit")
         return self
+
+    @field_validator("checkpoint_key", mode="before")
+    @classmethod
+    def validate_checkpoint_key(cls, value: object) -> object:
+        if value == "":
+            return None
+        if value is not None:
+            key = value.get_secret_value() if isinstance(value, SecretStr) else value
+            if (
+                not isinstance(key, str)
+                or len(key) != 64
+                or any(char not in "0123456789abcdefABCDEF" for char in key)
+            ):
+                raise ValueError("Checkpoint key must contain 64 hex digits")
+        return value
 
     @model_validator(mode="after")
     def validate_auth(self) -> "Settings":

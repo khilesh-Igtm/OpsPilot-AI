@@ -54,6 +54,8 @@ An operation ledger records proposed calls from batches within budget, completed
 
 ## Boundaries and lifecycle
 
+Phase 2.6 adds opt-in persistent runs beside the ephemeral generation routes. An async LangGraph checkpointer uses the SQLAlchemy pool and retains the latest committed boundary as authenticated ciphertext. Before a node runs, a short transaction records an in-flight marker. A synchronous checkpoint clears it atomically when the node finishes. A restarted worker can restore a safe boundary within the original deadline. A stale claim with an in-flight marker becomes uncertain. Provider and tool calls run outside database checkouts. Demo mode chooses a deterministic provider at startup and shares the graph, registry, and admission policy. See [ADR 0019](adr/0019-postgres-checkpointing-and-demo.md).
+
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
 
 Generate the preview from a versioned, immutable payload. Bind approval to the owner, run, execution, connection, canonical payload hash and expiration. Changes require a new proposal. Approval resumes the existing run. Before dispatch, atomically verify the claim, owner, current connection, cancellation and approval, then consume the approval and record dispatch intent.

@@ -56,6 +56,29 @@ For Compose, use `docker compose exec -T api .venv/bin/python -m app.workflow_sm
 
 The tool route allows three execution rounds, six calls, and an 8,192-token output allowance across all provider attempts. Each attempt also uses the configured Gemini output cap and shares the existing overall timeout. Tools have two-second execution deadlines and 2 KiB JSON limits per argument object or result. A `tool_invalid_call` points to malformed or duplicate calls. A `tool_denied` points to a name outside the read-only allowlist. A `tool_budget_exhausted` means the run hit an execution, output or graph step limit. Check the configured per-attempt output cap and retry count if synthetic requests repeatedly exhaust the budget. Use the fixed error code for diagnostics and keep graph state out of logs.
 
+## Persistent runs and offline demo
+
+Apply the Alembic migration before enabling persistent runs. Set `OPSPILOT_CHECKPOINT_KEY` to a randomly generated 32-byte key encoded as 64 hex digits. Keep the same key across workers and restarts, outside source control. A blank key disables persistent runs. `OPSPILOT_RUN_RETENTION_SECONDS` defaults to one hour. The execution window starts at the first resume and uses the existing Gemini timeout setting, including restart downtime.
+
+```powershell
+docker compose exec -T api .venv/bin/alembic upgrade head
+docker compose exec -T api .venv/bin/python -m app.maintenance --runs --batch-size 250
+```
+
+Schedule the bounded cleanup command regularly. Each run keeps up to 512 KiB of encrypted content. Account deletion cascades to runs. Coordinate retention with database backups. Key replacement makes earlier checkpoints unreadable. Delete their rows or let them expire before rotating the key.
+
+For offline inference, explicitly set `OPSPILOT_DEMO_MODE=true` and restart the API. Use `demo hello` on either generation route or `demo calculate`, `demo time`, and `demo workflow` on the tool route. The UTC clock uses a fixed synthetic instant. HTTP requests still use normal session authentication. From the API directory, run `uv run --locked python -m app.demo_smoke` to exercise the same provider, graph and tools without credentials, a database, or an HTTP session.
+
+Run the isolated PostgreSQL restart smoke from the repository root. It leaves the original worker's claim unreleased after a durable boundary and constructs a fresh engine and service to recover the run.
+
+```powershell
+docker compose -f compose.test.yaml -p opspilot-recovery-test up --wait db-test
+docker compose -f compose.test.yaml -p opspilot-recovery-test run --no-deps --build --rm integration /app/.venv/bin/pytest -m postgres tests/integration/test_runs.py -k restart_recovery
+docker compose -f compose.test.yaml -p opspilot-recovery-test down
+```
+
+A `run_busy` conflict can be checked again through the status route. A terminal `uncertain` run requires a fresh request. A `run_incompatible` conflict indicates a different mode or checkpoint state version.
+
 ## Debugging
 
 - `gemini_disabled`. Check that the API process received both Gemini settings. Restart it after editing environment values.

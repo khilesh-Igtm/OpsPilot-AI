@@ -11,7 +11,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "event": record.getMessage(),
         }
-        for key in ("sessions_deleted", "oauth_transactions_deleted"):
+        for key in ("sessions_deleted", "oauth_transactions_deleted", "runs_deleted"):
             value = getattr(record, key, None)
             if isinstance(value, int):
                 payload[key] = value

@@ -9,6 +9,8 @@ from random import uniform
 from time import monotonic
 from uuid import UUID
 
+from app.adapters.checkpoint import PostgresCheckpoint
+from app.repositories.runs import RunMode
 from app.schemas.llm import (
     AssistantTurn,
     FailureCode,
@@ -43,10 +45,12 @@ class LLMService:
         policy: GenerationPolicy,
         *,
         tool_runner: ToolRunner | None = None,
+        mode: RunMode = "live",
     ) -> None:
         self._provider = provider
         self._policy = policy
         self._tool_runner = tool_runner
+        self.mode = mode
         self._in_flight = 0
         self._admissions: deque[tuple[float, UUID]] = deque()
         self._by_account: Counter[UUID] = Counter()
@@ -74,11 +78,14 @@ class LLMService:
         self._in_flight += 1
 
     @asynccontextmanager
-    async def _admitted(self, account: UUID) -> AsyncIterator[float]:
+    async def _admitted(self, account: UUID, seconds: float | None = None) -> AsyncIterator[float]:
         # Admission and release have no await. One service belongs to one worker event loop.
         self._admit(account)
         try:
-            deadline = asyncio.get_running_loop().time() + self._policy.timeout_seconds
+            limit = self._policy.timeout_seconds
+            if seconds is not None:
+                limit = min(limit, seconds)
+            deadline = asyncio.get_running_loop().time() + limit
             async with asyncio.timeout_at(deadline):
                 yield deadline
         except TimeoutError:
@@ -93,7 +100,14 @@ class LLMService:
     async def run_tools(self, account: UUID, request: GenerationRequest) -> ToolRunResult:
         return (await self.run_workflow(account, request)).response
 
-    async def run_workflow(self, account: UUID, request: GenerationRequest) -> WorkflowCompletion:
+    async def run_workflow(
+        self,
+        account: UUID,
+        request: GenerationRequest | None,
+        *,
+        checkpoint: PostgresCheckpoint | None = None,
+        seconds: float | None = None,
+    ) -> WorkflowCompletion:
         provider = self._provider
         if self._tool_runner is None or not isinstance(provider, ToolLLMProvider):
             raise GenerationError(FailureCode.DISABLED)
@@ -101,8 +115,15 @@ class LLMService:
         async def infer(make_request: Callable[[], ToolTurnRequest]) -> AssistantTurn:
             return await self._retry(lambda: provider.generate_tool_turn(make_request()))
 
-        async with self._admitted(account) as deadline:
-            return await self._tool_runner.run(request, infer, deadline=deadline)
+        async with self._admitted(account, seconds) as deadline:
+            return await self._tool_runner.run(
+                request,
+                infer,
+                deadline=deadline,
+                checkpointer=checkpoint,
+                config=checkpoint.config if checkpoint is not None else None,
+                before_node=checkpoint.begin_node if checkpoint is not None else None,
+            )
 
     async def _retry[T](self, attempt_once: Callable[[], Awaitable[T]]) -> T:
         attempt = 1

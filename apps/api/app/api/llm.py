@@ -23,6 +23,11 @@ MAX_BODY_BYTES = 64 * 1024
 UNAVAILABLE = (503, "gemini_unavailable", "Text generation is temporarily unavailable.")
 FAILURES: dict[FailureCode, tuple[int, str, str]] = {
     FailureCode.DISABLED: (503, "gemini_disabled", "Text generation is not configured."),
+    FailureCode.DEMO_UNSUPPORTED: (
+        422,
+        "demo_unsupported",
+        "This prompt is unsupported in demo mode.",
+    ),
     FailureCode.CREDENTIALS: (
         503,
         "gemini_credentials",
@@ -110,6 +115,8 @@ def _generation(request: Request, response: Response) -> Iterator[LLMService]:
     try:
         if service is None:
             raise GenerationError(FailureCode.DISABLED)
+        if service.mode == "demo":
+            response.headers["X-OpsPilot-Mode"] = "demo"
         yield service
     except GenerationError as error:
         status, code, message = FAILURES[error.code]

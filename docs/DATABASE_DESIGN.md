@@ -1,5 +1,9 @@
 # Database design
 
+## Implemented in Phase 2.6
+
+Revision `0004_workflow_runs` adds owner-scoped runs with distinct run and unique thread UUIDs, mode, status, state version, timestamps, expiry and a fenced execution claim. The same row holds the latest encrypted checkpoint and is cascade-deleted with its owner. The index on expiration supports bounded maintenance. Downgrading removes the runs table and its checkpoints.
+
 ## Implemented in Phase 1.3.1
 
 The first revision creates `users`. PostgreSQL uses these columns and constraints.

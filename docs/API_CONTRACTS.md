@@ -49,6 +49,21 @@ The backend completes every accepted operation before returning success and incl
 
 The route uses the same sanitized generation failures as the text route. Tool-specific errors are `502 tool_invalid_call`, `502 tool_denied`, `422 tool_invalid_arguments`, `502 tool_execution_failed`, `504 tool_timeout`, and `422 tool_budget_exhausted`. The budget error also covers the internal graph step ceiling. An overall deadline returns `504 gemini_timeout`. A batch rejected during preflight executes none of its calls. A runtime tool failure ends the run and may follow earlier completed read-only calls. Correctable domain errors such as division by zero return `tool_invalid_arguments`. The caller can correct the request and submit a new run. The backend neither retries the tool nor accepts partial execution as a successful response. Internal cumulative usage stays within the request and the response continues to show final-call usage.
 
+## Persistent read-only tool runs
+
+Persistent responses are private and non-cacheable. Configure a checkpoint encryption key to enable the routes.
+
+| Method and path | Access | Result |
+|---|---|---|
+| `POST /api/v1/llm/runs` | Owner session, exact Origin and CSRF | `201` creates a ready run from the same JSON prompt contract |
+| `GET /api/v1/llm/runs/{id}` | Owner session | `200` with status, mode, timestamps and any final result |
+| `POST /api/v1/llm/runs/{id}/resume` | Owner session, exact Origin and CSRF | Starts or resumes synchronously within the original execution deadline |
+| `DELETE /api/v1/llm/runs/{id}` | Owner session, exact Origin and CSRF | `204` deletes an unclaimed run and checkpoint |
+
+The API exposes the server-generated run ID. It accepts no thread configuration, owner override or client mode. Missing and foreign runs return `404`. A claimed, terminal or incompatible run returns `409` on resume. An interrupted in-flight operation can leave terminal status `uncertain`. Storage failures return sanitized `503` responses. Existing generation errors apply during execution. The account limit is 20 retained runs. The status endpoint hides expired runs pending cleanup.
+
+Demo text carries a `[demo]` prefix and the ephemeral generation routes add the success header `X-OpsPilot-Mode: demo`. Persistent responses expose the stored mode. Unsupported demo prompts return `422 demo_unsupported`.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.

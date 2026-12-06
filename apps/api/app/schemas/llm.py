@@ -106,6 +106,7 @@ class ToolLLMProvider(LLMProvider, Protocol):
 
 class FailureCode(StrEnum):
     DISABLED = "disabled"
+    DEMO_UNSUPPORTED = "demo_unsupported"
     CREDENTIALS = "credentials"
     MODEL = "model_unavailable"
     QUOTA = "quota"

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from re import fullmatch
 from typing import Literal, TypedDict, cast
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -83,7 +85,6 @@ class AgentState(TypedDict):
     remaining_tokens: int
     attempts: int
     usage: KnownUsage
-    deadline: float
     status: Literal["infer", "execute", "done", "failed"]
     failure: FailureCode | None
     final: ToolRunResult | None
@@ -91,6 +92,8 @@ class AgentState(TypedDict):
 
 class RunContext(TypedDict):
     infer: InferTurn
+    deadline: float
+    before_node: Callable[[], Awaitable[None]] | None
 
 
 def _after_inference(state: AgentState) -> Literal["execute", "end"]:
@@ -130,12 +133,27 @@ class ToolRunner:
         graph.add_edge(START, "infer")
         graph.add_conditional_edges("infer", _after_inference, {"execute": "execute", "end": END})
         graph.add_conditional_edges("execute", _after_execution, {"infer": "infer", "end": END})
+        self._builder = graph
         self._graph = graph.compile()
 
     async def run(
-        self, prompt: GenerationRequest, infer: InferTurn, *, deadline: float
+        self,
+        prompt: GenerationRequest | None,
+        infer: InferTurn,
+        *,
+        deadline: float,
+        checkpointer: BaseCheckpointSaver[int] | None = None,
+        config: RunnableConfig | None = None,
+        before_node: Callable[[], Awaitable[None]] | None = None,
     ) -> WorkflowCompletion:
-        state = await self._run_graph(prompt, infer, deadline=deadline)
+        state = await self._run_graph(
+            prompt,
+            infer,
+            deadline=deadline,
+            checkpointer=checkpointer,
+            config=config,
+            before_node=before_node,
+        )
         if state["failure"] is not None:
             raise GenerationError(state["failure"])
         if state["status"] != "done" or state["final"] is None:
@@ -143,29 +161,49 @@ class ToolRunner:
         return WorkflowCompletion(state["final"], state["history"])
 
     async def _run_graph(
-        self, prompt: GenerationRequest, infer: InferTurn, *, deadline: float
+        self,
+        prompt: GenerationRequest | None,
+        infer: InferTurn,
+        *,
+        deadline: float,
+        checkpointer: BaseCheckpointSaver[int] | None = None,
+        config: RunnableConfig | None = None,
+        before_node: Callable[[], Awaitable[None]] | None = None,
     ) -> AgentState:
-        initial = AgentState(
-            prompt=prompt,
-            history=(),
-            pending=None,
-            operations=(),
-            rounds=0,
-            remaining_tokens=self._total_output_tokens,
-            attempts=0,
-            usage=KnownUsage(),
-            deadline=deadline,
-            status="infer",
-            failure=None,
-            final=None,
+        initial = (
+            None
+            if prompt is None
+            else AgentState(
+                prompt=prompt,
+                history=(),
+                pending=None,
+                operations=(),
+                rounds=0,
+                remaining_tokens=self._total_output_tokens,
+                attempts=0,
+                usage=KnownUsage(),
+                status="infer",
+                failure=None,
+                final=None,
+            )
         )
         try:
+            graph = (
+                self._graph
+                if checkpointer is None
+                else self._builder.compile(checkpointer=checkpointer)
+            )
             # Ignore both environment-enabled tracing and any inherited LangSmith parent.
             with tracing_context(enabled=False, parent="ignore"):
-                result = await self._graph.ainvoke(
+                result = await graph.ainvoke(
                     initial,
-                    context={"infer": infer},
-                    config={"recursion_limit": self._recursion_limit, "callbacks": []},
+                    context={"infer": infer, "deadline": deadline, "before_node": before_node},
+                    config={
+                        **(config or {}),
+                        "recursion_limit": self._recursion_limit,
+                        "callbacks": [],
+                    },
+                    durability="sync" if checkpointer is not None else None,
                 )
                 return cast(AgentState, result)
         except GraphRecursionError:
@@ -173,14 +211,18 @@ class ToolRunner:
         except TimeoutError:
             raise
         except Exception:
-            raise GenerationError(FailureCode.UNEXPECTED) from None
+            code = FailureCode.UNAVAILABLE if checkpointer is not None else FailureCode.UNEXPECTED
+            raise GenerationError(code) from None
 
     async def _infer(self, state: AgentState, runtime: Runtime[RunContext]) -> AgentState:
+        deadline = runtime.context["deadline"]
+        if before_node := runtime.context["before_node"]:
+            await before_node()
         remaining, attempts = state["remaining_tokens"], state["attempts"]
 
         def next_attempt() -> ToolTurnRequest:
             nonlocal remaining, attempts
-            _check_deadline(state["deadline"])
+            _check_deadline(deadline)
             limit = min(self._max_output_tokens, remaining)
             if limit <= 0:
                 raise GenerationError(FailureCode.TOOL_BUDGET)
@@ -203,7 +245,7 @@ class ToolRunner:
                 "attempts": attempts,
                 "usage": state["usage"].record(turn.usage),
             }
-            _check_deadline(state["deadline"])
+            _check_deadline(deadline)
             if turn.calls:
                 return {**state, "pending": turn, "status": "execute"}
             if turn.finish_reason is FinishReason.MAX_TOKENS:
@@ -228,12 +270,15 @@ class ToolRunner:
                 "failure": error.code,
             }
 
-    async def _execute(self, state: AgentState) -> AgentState:
+    async def _execute(self, state: AgentState, runtime: Runtime[RunContext]) -> AgentState:
+        deadline = runtime.context["deadline"]
+        if before_node := runtime.context["before_node"]:
+            await before_node()
         prior = state["operations"]
         batch: list[ToolOperation] = []
         active_index: int | None = None
         try:
-            _check_deadline(state["deadline"])
+            _check_deadline(deadline)
             turn = state["pending"]
             if turn is None:
                 raise GenerationError(FailureCode.UNEXPECTED)
@@ -261,7 +306,7 @@ class ToolRunner:
 
             results: list[ToolResult] = []
             for index, run in enumerate(prepared):
-                _check_deadline(state["deadline"])
+                _check_deadline(deadline)
                 active_index = index
                 results.append(await run())
                 batch[index] = replace(batch[index], status="completed")

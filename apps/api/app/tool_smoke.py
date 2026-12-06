@@ -12,7 +12,10 @@ from app.schemas.llm import GenerationError, GenerationRequest
 
 
 async def smoke() -> None:
-    async with configured_llm(Settings()) as service:
+    settings = Settings()
+    if settings.demo_mode:
+        raise SystemExit("Disable demo mode before running a live Gemini smoke.")
+    async with configured_llm(settings) as service:
         if service is None:
             raise SystemExit("Set OPSPILOT_GEMINI_API_KEY and OPSPILOT_GEMINI_MODEL to opt in.")
         result = await service.run_tools(

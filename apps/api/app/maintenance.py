@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.logging import configure_logging
 from app.core.settings import Settings
 from app.db.database import Database, create_database
+from app.repositories.runs import delete_expired_runs
 from app.repositories.session_cleanup import delete_abandoned_flows, delete_stale_sessions
 
 MAX_BATCH_SIZE = 1000
@@ -26,7 +27,7 @@ async def cleanup(
     return sessions, flows
 
 
-async def run_cleanup(batch_size: int) -> None:
+async def run_cleanup(batch_size: int, *, runs: bool = False) -> None:
     settings = Settings()
     logger = configure_logging(settings.log_level)
     database = create_database(settings)
@@ -34,6 +35,11 @@ async def run_cleanup(batch_size: int) -> None:
         raise SystemExit("Session cleanup requires a configured database.")
 
     try:
+        if runs:
+            async with asyncio.timeout(30), database.sessions.begin() as session:
+                deleted = await delete_expired_runs(session, datetime.now(UTC), batch_size)
+            logger.info("run_cleanup", extra={"runs_deleted": deleted})
+            return
         sessions, flows = await cleanup(
             database, settings, now=datetime.now(UTC), batch_size=batch_size
         )
@@ -46,17 +52,16 @@ async def run_cleanup(batch_size: int) -> None:
 
 
 def main() -> None:
-    parser = ArgumentParser(description="Delete one bounded batch of stale authentication records.")
+    parser = ArgumentParser(description="Delete one bounded batch of expired records.")
     parser.add_argument("--batch-size", type=int, default=250)
+    parser.add_argument("--runs", action="store_true", help="Clean expired workflow run records.")
     arguments = parser.parse_args()
     if not 1 <= arguments.batch_size <= MAX_BATCH_SIZE:
         parser.error("batch size must be between 1 and 1000")
     try:
-        asyncio.run(run_cleanup(arguments.batch_size))
+        asyncio.run(run_cleanup(arguments.batch_size, runs=arguments.runs))
     except (SQLAlchemyError, TimeoutError, ValidationError):
-        raise SystemExit(
-            "Session cleanup failed. Check database readiness and configuration."
-        ) from None
+        raise SystemExit("Cleanup failed. Check database readiness and configuration.") from None
 
 
 if __name__ == "__main__":
