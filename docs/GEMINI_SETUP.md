@@ -81,6 +81,23 @@ A `run_busy` conflict can be checked again through the status route. A terminal 
 
 ## Debugging
 
+### Evaluation
+
+From the API directory, run the scripted suite or the local concurrency benchmark. Omit `--json` for a terminal summary.
+
+```powershell
+uv run --locked python -m app.evaluation --json
+uv run --locked python -m app.evaluation --benchmark --json
+```
+
+For an explicit live sample, configure Gemini credentials and model and disable demo mode before running the following command. It sends six fixed synthetic prompts sequentially, uses one provider attempt per inference, and reserves at most 512 output tokens per inference and 2,048 per tool run. A case has a 15-second deadline. Output includes case IDs, sanitized outcome codes, latency, provider attempts, executed tool count and reported versus unknown token usage.
+
+```powershell
+uv run --locked python -m app.evaluation --live --json
+```
+
+Use the existing disposable PostgreSQL integration project to run `tests/integration/test_phase2_review.py -k subprocess_kill` for the process-level recovery smoke. It waits for a known safe boundary or in-flight marker, kills the worker, advances the test lease, and runs a fresh worker against the same database.
+
 - `gemini_disabled`. Check that the API process received both Gemini settings. Restart it after editing environment values.
 - `gemini_credentials` or `gemini_model_unavailable`. Verify the key's project, API restrictions, model spelling, version compatibility, and project or regional access in AI Studio.
 - `gemini_quota` and `generation_rate_limit` are different. Check project quota for the former. Honor the endpoint's `Retry-After` on local throttling. Limits are process-local and reset on restart. Account for every worker and retry when estimating project consumption.

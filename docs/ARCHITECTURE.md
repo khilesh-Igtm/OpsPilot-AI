@@ -54,6 +54,8 @@ An operation ledger records proposed calls from batches within budget, completed
 
 ## Boundaries and lifecycle
 
+Phase 2.7 evaluates the existing provider and graph boundaries with a fixed synthetic dataset. The evaluator observes tool handlers and validates call arguments, order, outputs and terminal behavior. The separate opt-in Gemini lane measures the model's performance on the same positive cases. The PostgreSQL suite kills a subprocess at controlled boundaries and uses a fresh process for recovery. See the [Phase 2 release checklist](PHASE_2_VERIFICATION.md) and [ADR 0020](adr/0020-agent-evaluation.md).
+
 Phase 2.6 adds opt-in persistent runs beside the ephemeral generation routes. An async LangGraph checkpointer uses the SQLAlchemy pool and retains the latest committed boundary as authenticated ciphertext. Before a node runs, a short transaction records an in-flight marker. A synchronous checkpoint clears it atomically when the node finishes. A restarted worker can restore a safe boundary within the original deadline. A stale claim with an in-flight marker becomes uncertain. Provider and tool calls run outside database checkouts. Demo mode chooses a deterministic provider at startup and shares the graph, registry, and admission policy. See [ADR 0019](adr/0019-postgres-checkpointing-and-demo.md).
 
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
