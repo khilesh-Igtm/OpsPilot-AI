@@ -78,14 +78,11 @@ class LLMService:
         self._in_flight += 1
 
     @asynccontextmanager
-    async def _admitted(self, account: UUID, seconds: float | None = None) -> AsyncIterator[float]:
+    async def admission(self, account: UUID) -> AsyncIterator[float]:
         # Admission and release have no await. One service belongs to one worker event loop.
         self._admit(account)
         try:
-            limit = self._policy.timeout_seconds
-            if seconds is not None:
-                limit = min(limit, seconds)
-            deadline = asyncio.get_running_loop().time() + limit
+            deadline = asyncio.get_running_loop().time() + self._policy.timeout_seconds
             async with asyncio.timeout_at(deadline):
                 yield deadline
         except TimeoutError:
@@ -94,7 +91,7 @@ class LLMService:
             self._in_flight -= 1
 
     async def generate(self, account: UUID, request: GenerationRequest) -> GenerationResult:
-        async with self._admitted(account):
+        async with self.admission(account):
             return await self._retry(lambda: self._provider.generate(request))
 
     async def run_tools(self, account: UUID, request: GenerationRequest) -> ToolRunResult:
@@ -106,7 +103,16 @@ class LLMService:
         request: GenerationRequest | None,
         *,
         checkpoint: PostgresCheckpoint | None = None,
-        seconds: float | None = None,
+    ) -> WorkflowCompletion:
+        async with self.admission(account) as deadline:
+            return await self.run_admitted_workflow(request, deadline, checkpoint=checkpoint)
+
+    async def run_admitted_workflow(
+        self,
+        request: GenerationRequest | None,
+        deadline: float,
+        *,
+        checkpoint: PostgresCheckpoint | None = None,
     ) -> WorkflowCompletion:
         provider = self._provider
         if self._tool_runner is None or not isinstance(provider, ToolLLMProvider):
@@ -115,7 +121,7 @@ class LLMService:
         async def infer(make_request: Callable[[], ToolTurnRequest]) -> AssistantTurn:
             return await self._retry(lambda: provider.generate_tool_turn(make_request()))
 
-        async with self._admitted(account, seconds) as deadline:
+        async with asyncio.timeout_at(deadline):
             return await self._tool_runner.run(
                 request,
                 infer,

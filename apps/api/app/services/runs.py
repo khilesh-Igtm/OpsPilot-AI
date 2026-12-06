@@ -1,6 +1,6 @@
+from asyncio import get_running_loop
 from contextlib import suppress
 from datetime import datetime
-from time import monotonic
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel
@@ -73,28 +73,30 @@ class RunService:
         llm: LLMService,
         timeout_seconds: float,
     ) -> RunView:
-        claim = await self._repository.claim(scope, run_id, llm.mode, timeout_seconds)
-        started = monotonic()
-        try:
-            prompt = None
-            if claim.checkpoint_id is None:
-                async with self._repository.fenced(claim, payload=True) as (run, _):
-                    payload = run.payload
-                decoded = self._cipher.open(payload, claim.thread_id.bytes)
-                if not isinstance(decoded, GenerationRequest):
-                    raise RunError("run_checkpoint_unavailable")
-                prompt = decoded
-            checkpoint = PostgresCheckpoint(self._repository, claim, self._cipher)
-            await llm.run_workflow(
-                scope.user_id,
-                prompt,
-                checkpoint=checkpoint,
-                seconds=claim.seconds - (monotonic() - started),
+        async with llm.admission(scope.user_id) as admission_deadline:
+            loop = get_running_loop()
+            started = loop.time()
+            claim = await self._repository.claim(
+                scope, run_id, llm.mode, min(timeout_seconds, admission_deadline - started)
             )
-        finally:
-            # If cleanup cannot reach PostgreSQL, the durable lease still bounds ownership.
-            with suppress(RunError, SQLAlchemyError, TimeoutError):
-                await self._repository.release(claim)
+            try:
+                prompt = None
+                if claim.checkpoint_id is None:
+                    async with self._repository.fenced(claim, payload=True) as (run, _):
+                        payload = run.payload
+                    decoded = self._cipher.open(payload, claim.thread_id.bytes)
+                    if not isinstance(decoded, GenerationRequest):
+                        raise RunError("run_checkpoint_unavailable")
+                    prompt = decoded
+                await llm.run_admitted_workflow(
+                    prompt,
+                    min(admission_deadline, started + claim.seconds),
+                    checkpoint=PostgresCheckpoint(self._repository, claim, self._cipher),
+                )
+            finally:
+                # If cleanup cannot reach PostgreSQL, the durable lease still bounds ownership.
+                with suppress(RunError, SQLAlchemyError, TimeoutError):
+                    await self._repository.release(claim)
         return await self.read(scope, run_id)
 
     async def remove(self, scope: OwnerScope, run_id: UUID) -> None:
