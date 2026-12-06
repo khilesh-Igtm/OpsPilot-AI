@@ -20,7 +20,7 @@ from app.schemas.llm import (
     ToolRunResult,
     ToolTurnRequest,
 )
-from app.services.tool_runner import ToolRunner
+from app.services.tool_runner import ToolRunner, WorkflowCompletion
 
 logger = getLogger("opspilot.llm")
 
@@ -91,6 +91,9 @@ class LLMService:
             return await self._retry(lambda: self._provider.generate(request))
 
     async def run_tools(self, account: UUID, request: GenerationRequest) -> ToolRunResult:
+        return (await self.run_workflow(account, request)).response
+
+    async def run_workflow(self, account: UUID, request: GenerationRequest) -> WorkflowCompletion:
         provider = self._provider
         if self._tool_runner is None or not isinstance(provider, ToolLLMProvider):
             raise GenerationError(FailureCode.DISABLED)

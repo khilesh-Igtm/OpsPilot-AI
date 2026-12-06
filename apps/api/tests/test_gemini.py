@@ -420,6 +420,9 @@ async def test_native_calls_keep_signatures_ids_order_and_json_results(
         assert request.url.path.endswith(":generateContent")
         body = json.loads(request.content)
         request_bodies.append(body)
+        assert "only the declared read-only tools" in body["systemInstruction"]["parts"][0]["text"]
+        assert body["contents"][0]["role"] == "user"
+        assert body["contents"][0]["parts"] == [{"text": "Synthetic"}]
         tools = body["tools"][0]["functionDeclarations"]
         assert [tool["name"] for tool in tools] == ["get_current_time", "calculate"]
         assert tools[1]["parameters_json_schema"]["additionalProperties"] is False
@@ -464,6 +467,38 @@ async def test_native_calls_keep_signatures_ids_order_and_json_results(
         "usage": None,
         "tools_executed": ["calculate", "get_current_time"],
     }
+
+
+async def test_truncation_keeps_text_success_but_fails_tool_completion(
+    api: httpx2.AsyncClient, mutation_headers: dict[str, str]
+) -> None:
+    def respond(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "candidates": [
+                    {"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "Partial"}]}}
+                ]
+            },
+        )
+
+    settings = Settings(gemini_api_key=SecretStr("synthetic-key"), gemini_model=MODEL)
+    async with gemini_client(settings, httpx2.MockTransport(respond)) as client:
+        app.state.llm = LLMService(
+            GeminiAdapter(client, MODEL, 512),
+            generation_policy(settings),
+            tool_runner=ToolRunner(demo_registry(), max_output_tokens=512),
+        )
+        text = await api.post(PATH, json={"prompt": "Synthetic"}, headers=mutation_headers)
+        tools = await api.post(
+            "/api/v1/llm/tools/generate", json={"prompt": "Synthetic"}, headers=mutation_headers
+        )
+    assert text.status_code == 200
+    assert text.json()["finish_reason"] == "MAX_TOKENS"
+    assert tools.status_code == 422
+    assert tools.json()["detail"]["code"] == "tool_budget_exhausted"
+    assert tools.headers["cache-control"] == "no-store"
+    assert "Partial" not in tools.text
 
 
 @pytest.mark.parametrize("finish", ["STOP", "SAFETY"])

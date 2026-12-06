@@ -46,6 +46,14 @@ uv run --locked python -m app.tool_smoke --live
 
 For Compose, use `docker compose exec -T api .venv/bin/python -m app.tool_smoke --live`. The command prints a fixed diagnostic on failure. If Gemini answers directly, the API may return a valid text-only result and the smoke command still fails because it did not verify tool execution.
 
+For a dependent workflow, run the following from the API directory.
+
+```powershell
+uv run --locked python -m app.workflow_smoke --live
+```
+
+For Compose, use `docker compose exec -T api .venv/bin/python -m app.workflow_smoke --live`. The smoke verifies an actual clock call, the executed addition of 23 and 19, the use of its result as an operand in a later executed multiplication by 3, and the final answer `126`. A direct answer, two calculator calls in the same batch, or the right final text with unrelated tool output fails the smoke. A model may need to be configured with a larger per-attempt output cap if the diagnostic is `tool_budget_exhausted`. All three commands require `--live` for provider access.
+
 The tool route allows three execution rounds, six calls, and an 8,192-token output allowance across all provider attempts. Each attempt also uses the configured Gemini output cap and shares the existing overall timeout. Tools have two-second execution deadlines and 2 KiB JSON limits per argument object or result. A `tool_invalid_call` points to malformed or duplicate calls. A `tool_denied` points to a name outside the read-only allowlist. A `tool_budget_exhausted` means the run hit an execution, output or graph step limit. Check the configured per-attempt output cap and retry count if synthetic requests repeatedly exhaust the budget. Use the fixed error code for diagnostics and keep graph state out of logs.
 
 ## Debugging

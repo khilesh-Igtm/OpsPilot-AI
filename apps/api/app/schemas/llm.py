@@ -90,6 +90,7 @@ class ToolTurnRequest:
     tools: tuple[ToolDefinition, ...]
     history: tuple[ToolExchange, ...] = field(repr=False)
     max_output_tokens: int
+    system_instruction: str = field(repr=False)
 
 
 class ToolRunResult(GenerationResult):

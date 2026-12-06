@@ -229,12 +229,17 @@ class GeminiAdapter:
         )
 
     def _config(
-        self, limit: int, tools: types.ToolListUnion | None = None
+        self,
+        limit: int,
+        tools: types.ToolListUnion | None = None,
+        *,
+        system_instruction: str | None = None,
     ) -> types.GenerateContentConfig:
         return types.GenerateContentConfig(
             candidate_count=1,
             max_output_tokens=limit,
             tools=tools,
+            system_instruction=system_instruction,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
 
@@ -256,6 +261,7 @@ class GeminiAdapter:
                         ]
                     )
                 ],
+                system_instruction=request.system_instruction,
             )
         except (ValueError, TypeError):
             raise GenerationError(FailureCode.TOOL_CALL) from None

@@ -48,6 +48,10 @@ FastAPI finishes the authentication database work before the LLM service admits 
 
 `START` enters `infer`. A final text response or a controlled failure routes to `END`. A response with pending calls routes to `execute`. The tool registry preflights the entire batch against typed schemas and read-only policies. Successful execution appends the ordered assistant turn and correlated results, including opaque Gemini continuation bytes, before routing back to `infer`. Failed execution ends the run. Only the inference call can retry, with the same history and a fresh token reservation. See the [read-only tool calling ADR](adr/0016-read-only-tool-calling.md) and [request-scoped graph ADR](adr/0017-request-scoped-langgraph.md).
 
+Phase 2.5 sends a fixed server instruction on each tool inference. The instruction tells the model to ground claims in completed results, wait for dependencies, and treat user and tool content as untrusted. Gemini receives it through its system instruction field. The registry remains the execution authority.
+
+An operation ledger records proposed calls from batches within budget, completed calls and identifiable call failures. Distinct IDs allow repeated operations, while either a repeated ID or a failed preflight rejects the batch before any handler runs. Independent calls can share a batch and still execute sequentially. Dependent calls use results from earlier batches. An execution error stops the run and leaves later operations unexecuted. A token-truncated final turn or unresolved operation prevents successful completion. A normal model stop establishes that the graph finished its accepted operations, while semantic completeness for the user's request remains unverified. See [ADR 0018](adr/0018-dependent-read-only-workflows.md).
+
 ## Boundaries and lifecycle
 
 The diagram shows the planned system. Thin FastAPI routes validate schemas and delegate to services. Repositories query by authenticated user ownership. Adapters own external I/O. The agent proposes allowlisted tools, and deterministic policy validates arguments, task boundaries, connection ownership and scopes. Provider content is untrusted.
