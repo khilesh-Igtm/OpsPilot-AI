@@ -1,5 +1,6 @@
 from base64 import urlsafe_b64encode
 from hashlib import sha256
+from logging import DEBUG
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -104,6 +105,47 @@ async def test_workspace_scope_pkce_token_refresh_and_revocation() -> None:
 
 
 @pytest.mark.parametrize(
+    "overrides",
+    [
+        {"aud": "synthetic-login"},
+        {"azp": "synthetic-login"},
+        {"iss": "https://invalid.example"},
+        {"nonce": "different-consent"},
+        {"exp": 1},
+    ],
+)
+async def test_workspace_exchange_rejects_wrong_identity_claims(
+    overrides: dict[str, object],
+) -> None:
+    key = RSAKey.generate_key(2048, parameters={"kid": "workspace-test"})
+    token = jwt.encode(
+        {"alg": "RS256", "kid": "workspace-test"},
+        claims(NONCE) | {"aud": CLIENT} | overrides,
+        key,
+    )
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if str(request.url) == KEYS_URL:
+            return httpx2.Response(200, json={"keys": [key.as_dict(private=False)]})
+        assert str(request.url) == TOKEN_URL
+        return httpx2.Response(
+            200,
+            json={
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "access_token": "synthetic-access",
+                "id_token": token,
+            },
+        )
+
+    provider = GoogleWorkspace(
+        CLIENT, SecretStr("synthetic-secret"), CALLBACK, httpx2.MockTransport(handle)
+    )
+    with pytest.raises(WorkspaceError, match="^invalid$"):
+        await provider.exchange("synthetic-code", NONCE, VERIFIER)
+
+
+@pytest.mark.parametrize(
     ("provider_status", "provider_code", "expected"),
     [
         (400, "invalid_grant", "reconnect"),
@@ -114,7 +156,9 @@ async def test_provider_refresh_errors_are_sanitized(
     provider_status: int,
     provider_code: str,
     expected: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(DEBUG)
     provider = GoogleWorkspace(
         CLIENT,
         SecretStr("synthetic-secret"),
@@ -125,6 +169,8 @@ async def test_provider_refresh_errors_are_sanitized(
     )
     with pytest.raises(WorkspaceError, match=f"^{expected}$"):
         await provider.refresh(SecretStr("synthetic-refresh"))
+    for private in ("synthetic-secret", "synthetic-refresh", "synthetic-private-detail"):
+        assert private not in caplog.text
 
 
 async def test_cipher_is_bound_to_owner_and_purpose() -> None:
@@ -134,6 +180,12 @@ async def test_cipher_is_bound_to_owner_and_purpose() -> None:
     assert b"synthetic-secret" not in sealed
     assert cipher.seal(one, b"tokens", b"synthetic-secret") != sealed
     assert cipher.open(one, b"tokens", sealed) == b"synthetic-secret"
+    nonces = {
+        WorkspaceCipher(bytes(range(32))).seal(one, purpose, b"synthetic")[:12]
+        for purpose in (b"tokens", b"verifier")
+        for _ in range(64)
+    }
+    assert len(nonces) == 128 and all(len(nonce) == 12 for nonce in nonces)
     for owner, purpose, payload in [
         (two, b"tokens", sealed),
         (one, b"verifier", sealed),

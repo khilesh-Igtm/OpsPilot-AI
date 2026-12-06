@@ -25,9 +25,19 @@ Sign in with the configured account, open **Your account**, and connect Gmail me
 
 - **Consent declined or account mismatch.** Retry from the account page and select the same Google account used for sign-in.
 - **Invalid or expired callback.** Start a new consent from the original browser and account. A newer start replaces an earlier link. Consent expires after ten minutes.
-- **Insufficient scope or reconnect.** Check the test-user allowlist and selected permissions. Expired access tokens refresh on demand. A rejected refresh blocks token use and requires new consent.
-- **Revocation pending.** Access is blocked locally while Google is unavailable. Retry disconnect. Status reflects the locally recorded grant and can lag a revocation performed in Google until the next provider operation.
+- **Insufficient scope or reconnect.** Check the test-user allowlist and selected permissions. Opening or reloading the account page checks a connected grant with Google. If Google rejects the grant or a required scope is gone, both permissions turn off and the panel offers reconnection.
+- **Revocation pending.** Access is blocked locally while Google is unavailable. Retry disconnect. For revocation from the Google Account page, allow for Google propagation and then reload OpsPilot. An already open page only knows the result of its last status request.
 - **Policy boundary.** This phase stores authorization only. Evaluate Workspace MCP or `gwscli` compatibility and applicable controls before connecting these grants to the agent. [Workspace rollout](https://developers.google.com/workspace/guides/quota-usage-tiers)
+
+## Scope and Testing mode limits
+
+- **Gmail metadata.** The grant allows headers and labels. Reading bodies or attachments, sending mail, and using Gmail search syntax in the `q` parameter require other permissions or capabilities. [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) · [Gmail list parameters](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list?hl=en)
+- **Calendar availability.** Freebusy exposes busy intervals for the requested time range and calendars the account can query. Event titles, details, attendee lists and calendar changes are outside this permission. A calendar-level error is an unknown availability result. [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth) · [Freebusy response](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query)
+- **External apps in Testing.** Google issues refresh tokens that expire after seven days when a grant includes these Workspace scopes. Identity-only grants have an exception. When the Workspace refresh token expires, reconnect to grant consent again. [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+## Manual revocation verification
+
+Confirm in Google Cloud Console that the login and Workspace clients are in different projects. OpsPilot validates distinct client IDs, while project placement is a Console setting. Connect Gmail and Calendar with a test account, revoke the Workspace app from Google's third-party access page, and reload OpsPilot after propagation. Expect both permissions to show disconnected with a reconnect prompt. Confirm the existing OpsPilot session and a fresh Google sign-in still work. Repeat using the in-app disconnect and check both permissions turn off. The application session is an OpsPilot session with its own expiration and logout rules. [Google revocation behavior](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 ## Interview questions
 

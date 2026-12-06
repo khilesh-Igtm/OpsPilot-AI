@@ -37,6 +37,8 @@ async def status(request: Request, response: Response, owner: CurrentOwner) -> W
         return (
             await service.status(owner.scope) if service else WorkspaceStatus(status="unconfigured")
         )
+    except WorkspaceError as error:
+        raise failure(error.code) from None
     except (SQLAlchemyError, TimeoutError):
         raise failure("unavailable") from None
 

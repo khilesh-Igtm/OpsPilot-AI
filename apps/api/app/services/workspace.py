@@ -80,6 +80,16 @@ class WorkspaceService:
 
     async def status(self, scope: OwnerScope) -> WorkspaceStatus:
         grant = await self._repo.read(scope)
+        if grant is not None and grant.status == "connected":
+            # Google can revoke the project grant before the cached access token expires.
+            try:
+                await self._refresh(scope, capability=None)
+            except WorkspaceError as error:
+                grant = await self._repo.read(scope)
+                if grant is not None and grant.status == "connected":
+                    raise error from None
+            else:
+                grant = await self._repo.read(scope)
         if grant is None:
             return WorkspaceStatus(status="disconnected")
         active = grant.status == "connected"
@@ -238,10 +248,17 @@ class WorkspaceService:
         assert grant is not None
         if grant.expires_at and grant.expires_at > utc_now() + timedelta(seconds=60):
             return self._credentials(grant).access
+        return await self._refresh(scope, capability)
+
+    async def _refresh(self, scope: OwnerScope, capability: Capability | None) -> SecretStr:
         async with self._claim(scope) as (claim, current):
             self._require(current, capability)
             credentials = self._credentials(current)
-            if current.expires_at and current.expires_at > utc_now() + timedelta(seconds=60):
+            if (
+                capability is not None
+                and current.expires_at
+                and current.expires_at > utc_now() + timedelta(seconds=60)
+            ):
                 return credentials.access
             try:
                 fresh = await self._provider.refresh(credentials.refresh)
@@ -259,10 +276,10 @@ class WorkspaceService:
             return fresh.access
 
     @staticmethod
-    def _require(grant: WorkspaceGrant | None, capability: Capability) -> None:
+    def _require(grant: WorkspaceGrant | None, capability: Capability | None) -> None:
         if grant is None or grant.status != "connected":
             raise WorkspaceError("reconnect")
-        if capability not in capabilities(grant):
+        if capability is not None and capability not in capabilities(grant):
             raise WorkspaceError("insufficient")
 
     async def disconnect(self, scope: OwnerScope) -> None:

@@ -16,6 +16,7 @@ from app.adapters.google_workspace import (
     WorkspaceAuthorization,
     WorkspaceError,
 )
+from app.api.auth import router as auth_router
 from app.api.workspace import router
 from app.core.settings import Settings
 from app.db.database import Database
@@ -37,6 +38,7 @@ class Provider:
         self.refresh_secret: SecretStr | None = SecretStr("synthetic-refresh")
         self.revoke_failure = False
         self.refresh_failure = False
+        self.refresh_unavailable = False
         self.exchanges = 0
         self.refreshes = 0
         self.revocations = 0
@@ -69,6 +71,8 @@ class Provider:
             await self.refresh_gate.wait()
         if self.refresh_failure:
             raise WorkspaceError("reconnect")
+        if self.refresh_unavailable:
+            raise WorkspaceError("unavailable")
         return TokenSet(SecretStr("synthetic-renewed"), None, 3600, None)
 
     async def revoke(self, refresh_token: SecretStr) -> None:
@@ -84,6 +88,7 @@ async def workspace(
 ) -> AsyncIterator[tuple[Caller, Caller, Provider, WorkspaceService]]:
     api = FastAPI()
     api.include_router(router)
+    api.include_router(auth_router)
     api.state.database = database
     api.state.google = FakeGoogle().provider()
     api.state.settings = Settings(
@@ -221,6 +226,9 @@ async def test_refresh_serializes_refresh_and_disconnect_retries_revocation(
         with pytest.raises(WorkspaceError, match="busy"):
             await service.access_token(scope, "gmail")
         assert (await alice.http.delete(BASE, headers=alice.headers)).status_code == 409
+        assert (
+            await alice.http.post(BASE + "/authorize/calendar", headers=alice.headers)
+        ).status_code == 409
     finally:
         provider.refresh_gate.set()
         renewed = await asyncio.wait_for(task, 5)
@@ -256,3 +264,71 @@ async def test_invalid_refresh_requires_user_to_reconnect(
     assert (await callback(alice, await start(alice, "gmail"), code="synthetic-code")).endswith(
         "workspace=connected"
     )
+
+
+async def test_status_rechecks_project_wide_revocation_before_local_expiry(
+    database: Database,
+    workspace: tuple[Caller, Caller, Provider, WorkspaceService],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    alice, _, provider, service = workspace
+    assert (await callback(alice, await start(alice, "gmail"), code="synthetic-code")).endswith(
+        "workspace=connected"
+    )
+    provider.scopes = frozenset(SCOPES.values())
+    assert (await callback(alice, await start(alice, "calendar"), code="synthetic-code")).endswith(
+        "workspace=connected"
+    )
+    async with database.sessions() as session:
+        expiry = await session.scalar(select(WorkspaceGrant.expires_at))
+    assert expiry and expiry > datetime.now(UTC) + timedelta(minutes=1)
+
+    provider.refresh_unavailable = True
+    unavailable = await alice.http.get(BASE)
+    assert unavailable.status_code == 503
+    assert unavailable.json() == {"detail": {"code": "unavailable"}}
+    provider.refresh_unavailable = False
+    provider.refresh_failure = True
+    result = await alice.http.get(BASE)
+    assert result.status_code == 200
+    assert result.json() == {"status": "reconnect", "gmail": False, "calendar": False}
+    assert (await alice.http.get("/api/auth/me")).status_code == 200
+    for capability in ("gmail", "calendar"):
+        with pytest.raises(WorkspaceError, match="reconnect"):
+            await service.access_token(OwnerScope(alice.user_id), capability)
+    async with database.sessions() as session:
+        assert await session.scalar(select(WorkspaceGrant.ciphertext)) is None
+    for secret in ("synthetic-access", "synthetic-refresh", "synthetic-renewed"):
+        assert secret not in (unavailable.text + result.text + caplog.text)
+
+
+async def test_expired_refresh_claim_cannot_overwrite_reconnected_grant(
+    database: Database,
+    workspace: tuple[Caller, Caller, Provider, WorkspaceService],
+) -> None:
+    alice, _, provider, service = workspace
+    scope = OwnerScope(alice.user_id)
+    assert (await callback(alice, await start(alice, "gmail"), code="synthetic-code")).endswith(
+        "workspace=connected"
+    )
+    await expire(database)
+    gate = asyncio.Event()
+    provider.refresh_gate = gate
+    stale = asyncio.create_task(service.access_token(scope, "gmail"))
+    try:
+        await asyncio.wait_for(provider.refresh_started.wait(), 5)
+        async with database.sessions.begin() as session:
+            await session.execute(
+                update(WorkspaceGrant)
+                .where(scope.owns(WorkspaceGrant.owner_id))
+                .values(lease_until=datetime.now(UTC) - timedelta(seconds=1))
+            )
+        assert (await alice.http.delete(BASE, headers=alice.headers)).status_code == 204
+        assert (await callback(alice, await start(alice, "gmail"), code="synthetic-code")).endswith(
+            "workspace=connected"
+        )
+    finally:
+        gate.set()
+        with pytest.raises(WorkspaceError, match="^busy$"):
+            await asyncio.wait_for(stale, 5)
+    assert (await service.access_token(scope, "gmail")).get_secret_value() == "synthetic-access"

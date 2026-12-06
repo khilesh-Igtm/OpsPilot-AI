@@ -73,7 +73,7 @@ Demo text carries a `[demo]` prefix and the ephemeral generation routes add the 
 | `GET /api/connections/google/callback` | Original active session, single-use state | `303` to a fixed account page with an allowlisted outcome |
 | `DELETE /api/connections/google` | Active session, exact Origin, CSRF | `204` after revocation or if already disconnected |
 
-Responses are non-cacheable. Status is one of `unconfigured`, `disconnected`, `connected`, `reconnect` or `revoking`. Capability booleans represent locally usable permissions. An external change is learned on a refresh or when a user reconnects. A conflicting in-flight operation returns `409`. Upstream failure returns `503` with a fixed diagnostic. Failed remote revocation leaves both capabilities disabled and permits retry. Access and refresh tokens stay server-side.
+Responses are non-cacheable. Status is one of `unconfigured`, `disconnected`, `connected`, `reconnect` or `revoking`. A status request revalidates a connected grant with one Google refresh, even if the cached access token has time remaining. Google rejection or loss of required scopes returns `reconnect` with both capabilities disabled. A conflicting in-flight operation returns `409`. A temporary upstream failure returns `503` with a fixed diagnostic and preserves the stored grant for retry. Failed remote revocation leaves both capabilities disabled and permits retry. Access and refresh tokens stay server-side.
 
 ## Provisional later contracts
 
