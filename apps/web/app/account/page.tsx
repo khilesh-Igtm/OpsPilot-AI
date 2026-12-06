@@ -9,7 +9,7 @@ import { AccountSession } from "./account-session";
 export default async function Account({
   searchParams,
 }: {
-  searchParams: Promise<{ "signed-in"?: string | string[] }>;
+  searchParams: Promise<{ "signed-in"?: string | string[]; workspace?: string | string[] }>;
 }) {
   const [current, query] = await Promise.all([readServerSession(), searchParams]);
   if (current.kind === "unauthenticated") redirect(signInPath());
@@ -19,7 +19,8 @@ export default async function Account({
       <Link className="text-sm font-semibold text-teal-900 underline" href="/">System status</Link>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight">Your account</h1>
       {current.kind === "authenticated" ? (
-        <AccountSession signedIn={query["signed-in"] === "1"} />
+        <AccountSession signedIn={query["signed-in"] === "1"}
+          workspaceOutcome={typeof query.workspace === "string" ? query.workspace : undefined} />
       ) : (
         <div className="mt-6">
           <p role="alert">{authMessages[current.kind]}</p>

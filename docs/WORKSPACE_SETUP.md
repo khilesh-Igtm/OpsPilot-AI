@@ -1,0 +1,38 @@
+# Google Workspace connection setup
+
+## Google Cloud
+
+1. Use a dedicated Google Cloud project for Workspace authorization. Create a **Web application** OAuth client in it. Keep the sign-in client in its existing project. Google revokes grants project-wide, so a separate client in the sign-in project gives weaker isolation. [Google revocation behavior](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+2. Enable Gmail API and Google Calendar API in the Workspace project. Configure Google Auth Platform Branding, Audience and Data Access. For External Testing, add the Google accounts that will run the consent checks. [Google consent setup](https://developers.google.com/workspace/guides/configure-oauth-consent)
+3. Register `http://127.0.0.1:3000/api/connections/google/callback` as an authorized redirect URI for the default local frontend origin. Use the exact configured `OPSPILOT_FRONTEND_URL` plus the callback path. Register the HTTPS equivalent for a hosted deployment.
+4. Keep the scopes limited to `openid`, `https://www.googleapis.com/auth/gmail.metadata` and `https://www.googleapis.com/auth/calendar.freebusy`. The backend requests only the selected capability in each consent step. Gmail metadata is a restricted scope. Review Google's verification, assessment and data-use obligations before enabling external users or processing restricted data. [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) · [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
+
+## Configure OpsPilot
+
+Set `OPSPILOT_WORKSPACE_CLIENT_ID`, `OPSPILOT_WORKSPACE_CLIENT_SECRET`, and `OPSPILOT_WORKSPACE_TOKEN_KEY` in the ignored root `.env` for Compose or the ignored API `.env` for a host-run API. The encryption key is 32 random bytes encoded as 64 hex digits and must differ from the Phase 2 checkpoint key. Share it through the backend secret store across workers. Leaving all three settings blank disables the integration. Google login has its existing independent settings.
+
+```powershell
+docker compose up --build --wait api
+docker compose exec -T api .venv/bin/alembic upgrade head
+docker compose exec -T api .venv/bin/python -m app.maintenance --workspace --batch-size 250
+```
+
+Run maintenance periodically to remove expired consent records. The grant retains the encrypted refresh token while remote revocation is pending. Use the same encryption key until existing connections are disconnected and drained. Rotation currently requires reauthorization. If the old key is lost, revoke OpsPilot in Google's third-party access settings and coordinate local credential cleanup. Apply the same retention controls to backups. Exclude the callback query string and authorization payloads from all proxy and application logs.
+
+## Verify and troubleshoot
+
+Sign in with the configured account, open **Your account**, and connect Gmail metadata. Return to see Gmail connected and Calendar disconnected. Connect Calendar availability, then disconnect Google Workspace and confirm the app session stays signed in. Use a synthetic test account for live consent verification.
+
+- **Consent declined or account mismatch.** Retry from the account page and select the same Google account used for sign-in.
+- **Invalid or expired callback.** Start a new consent from the original browser and account. A newer start replaces an earlier link. Consent expires after ten minutes.
+- **Insufficient scope or reconnect.** Check the test-user allowlist and selected permissions. Expired access tokens refresh on demand. A rejected refresh blocks token use and requires new consent.
+- **Revocation pending.** Access is blocked locally while Google is unavailable. Retry disconnect. Status reflects the locally recorded grant and can lag a revocation performed in Google until the next provider operation.
+- **Policy boundary.** This phase stores authorization only. Evaluate Workspace MCP or `gwscli` compatibility and applicable controls before connecting these grants to the agent. [Workspace rollout](https://developers.google.com/workspace/guides/quota-usage-tiers)
+
+## Interview questions
+
+1. **Why use a separate Cloud project for Workspace?** Google revocation applies across clients in a project. Separation keeps Workspace disconnect independent of sign-in consent.
+2. **How does the callback prove which account granted access?** It consumes state bound to the initiating OpsPilot session. The backend then validates Google's signed ID token and nonce and matches its subject to the owner.
+3. **How do we enforce incremental consent?** The request contains the selected capability and `openid`. The backend uses the returned scope set to verify the requested permissions before updating the grant.
+4. **How does refresh work across workers?** A short transaction claims the owner row. The worker calls Google with the database connection released, then uses the claim to fence the result.
+5. **What if Google revocation times out?** Local permission use stays blocked in `revoking`. The encrypted refresh token remains available solely to retry revocation.

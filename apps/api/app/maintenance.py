@@ -10,6 +10,7 @@ from app.core.settings import Settings
 from app.db.database import Database, create_database
 from app.repositories.runs import delete_expired_runs
 from app.repositories.session_cleanup import delete_abandoned_flows, delete_stale_sessions
+from app.repositories.workspace import delete_expired_consents
 
 MAX_BATCH_SIZE = 1000
 
@@ -27,7 +28,7 @@ async def cleanup(
     return sessions, flows
 
 
-async def run_cleanup(batch_size: int, *, runs: bool = False) -> None:
+async def run_cleanup(batch_size: int, *, runs: bool = False, workspace: bool = False) -> None:
     settings = Settings()
     logger = configure_logging(settings.log_level)
     database = create_database(settings)
@@ -35,10 +36,17 @@ async def run_cleanup(batch_size: int, *, runs: bool = False) -> None:
         raise SystemExit("Session cleanup requires a configured database.")
 
     try:
-        if runs:
+        if runs or workspace:
             async with asyncio.timeout(30), database.sessions.begin() as session:
-                deleted = await delete_expired_runs(session, datetime.now(UTC), batch_size)
-            logger.info("run_cleanup", extra={"runs_deleted": deleted})
+                now = datetime.now(UTC)
+                if runs:
+                    deleted = await delete_expired_runs(session, now, batch_size)
+                else:
+                    deleted = await delete_expired_consents(session, now, batch_size)
+            if runs:
+                logger.info("run_cleanup", extra={"runs_deleted": deleted})
+            else:
+                logger.info("workspace_consent_cleanup", extra={"consents_deleted": deleted})
             return
         sessions, flows = await cleanup(
             database, settings, now=datetime.now(UTC), batch_size=batch_size
@@ -54,12 +62,16 @@ async def run_cleanup(batch_size: int, *, runs: bool = False) -> None:
 def main() -> None:
     parser = ArgumentParser(description="Delete one bounded batch of expired records.")
     parser.add_argument("--batch-size", type=int, default=250)
-    parser.add_argument("--runs", action="store_true", help="Clean expired workflow run records.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--runs", action="store_true", help="Clean expired workflow run records.")
+    mode.add_argument("--workspace", action="store_true", help="Clean expired Workspace consent.")
     arguments = parser.parse_args()
     if not 1 <= arguments.batch_size <= MAX_BATCH_SIZE:
         parser.error("batch size must be between 1 and 1000")
     try:
-        asyncio.run(run_cleanup(arguments.batch_size, runs=arguments.runs))
+        asyncio.run(
+            run_cleanup(arguments.batch_size, runs=arguments.runs, workspace=arguments.workspace)
+        )
     except (SQLAlchemyError, TimeoutError, ValidationError):
         raise SystemExit("Cleanup failed. Check database readiness and configuration.") from None
 

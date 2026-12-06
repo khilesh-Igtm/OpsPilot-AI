@@ -1,5 +1,9 @@
 # Database design
 
+## Implemented in Phase 3.1
+
+Revision `0005_workspace_grants` adds one Workspace grant and at most one pending consent per owner. Grants hold capability flags, access expiry, a fenced claim, and AES-GCM ciphertext. Disconnect keeps a credential-free row so stale callbacks cannot reattach their grant. Consent rows hold a state hash, encrypted PKCE verifier, nonce, initiating session ID, grant version and ten-minute expiry. Owner deletion cascades to both tables, and session deletion cascades to pending consent. Downgrading removes both tables. See [Workspace setup](WORKSPACE_SETUP.md) for remote revocation and retention considerations.
+
 ## Implemented in Phase 2.6
 
 Revision `0004_workflow_runs` adds owner-scoped runs with distinct run and unique thread UUIDs, mode, status, state version, timestamps, expiry and a fenced execution claim. The same row holds the latest encrypted checkpoint and is cascade-deleted with its owner. The index on expiration supports bounded maintenance. Downgrading removes the runs table and its checkpoints.

@@ -15,6 +15,8 @@ const dates = {
   expires_at: "2026-01-08T00:00:00Z",
 };
 let otherActive = true;
+const workspace = new Map();
+const consents = new Map();
 
 createServer((request, response) => {
   const url = new URL(request.url, origin);
@@ -90,6 +92,41 @@ createServer((request, response) => {
       if (!signedIn) return json(401, { detail: "Sign in required" });
       if (!canMutate) return json(403, { detail: "Forbidden" });
       return response.writeHead(204).end();
+    case "/api/connections/google": {
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (request.method === "DELETE") {
+        if (!canMutate) return json(403, { detail: "Forbidden" });
+        workspace.delete(proof);
+        consents.delete(proof);
+        return response.writeHead(204).end();
+      }
+      const capabilities = workspace.get(proof);
+      return json(200, {
+        status: capabilities?.size ? "connected" : "disconnected",
+        gmail: capabilities?.has("gmail") ?? false, calendar: capabilities?.has("calendar") ?? false,
+      });
+    }
+    case "/api/connections/google/authorize/gmail":
+    case "/api/connections/google/authorize/calendar": {
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      if (cookies.includes("fixture-workspace=external")) return json(200, { url: "https://outside.test/" });
+      const capability = url.pathname.split("/").at(-1);
+      consents.set(proof, capability);
+      return json(200, { url: "https://accounts.google.com/o/oauth2/v2/auth?state=workspace-test" });
+    }
+    case "/api/connections/google/callback": {
+      const permission = consents.get(proof);
+      if (!signedIn || !permission || url.searchParams.get("state") !== "workspace-test") {
+        return redirect("/account?workspace=invalid");
+      }
+      consents.delete(proof);
+      if (url.searchParams.has("error")) return redirect("/account?workspace=denied");
+      const capabilities = workspace.get(proof) ?? new Set();
+      capabilities.add(permission);
+      workspace.set(proof, capabilities);
+      return redirect("/account?workspace=connected");
+    }
     case "/api/auth/logout":
     case "/api/auth/logout-all":
       if (!canMutate) {

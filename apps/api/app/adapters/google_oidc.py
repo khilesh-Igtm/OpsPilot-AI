@@ -41,7 +41,7 @@ class Discovery(BaseModel):
     jwks_uri: str
 
 
-class GoogleClaims(BaseModel):
+class GoogleSubjectClaims(BaseModel):
     iss: str
     sub: Annotated[str, StringConstraints(pattern=r"^[!-~]+$", max_length=255)]
     aud: str | list[str]
@@ -50,16 +50,21 @@ class GoogleClaims(BaseModel):
     iat: int
     nbf: int | None = None
     nonce: str
+
+
+class GoogleClaims(GoogleSubjectClaims):
     email: Annotated[str, StringConstraints(min_length=3, max_length=320)]
     email_verified: bool
     name: str | None = Field(default=None, max_length=255)
     picture: str | None = Field(default=None, max_length=2048)
 
 
-def verify_identity(token: str, keys: KeySet, client_id: str, nonce: str) -> GoogleIdentity:
+def _verify_claims[T: GoogleSubjectClaims](
+    claims_type: type[T], token: str, keys: KeySet, client_id: str, nonce: str
+) -> T:
     try:
         verified = jwt.decode(token, keys, algorithms=["RS256"])
-        claims = GoogleClaims.model_validate(verified.claims, strict=True)
+        claims = claims_type.model_validate(verified.claims, strict=True)
         jwt.JWTClaimsRegistry(exp={"essential": True}, iat={"essential": True}, leeway=0).validate(
             verified.claims
         )
@@ -72,7 +77,19 @@ def verify_identity(token: str, keys: KeySet, client_id: str, nonce: str) -> Goo
         or claims.azp not in (None, client_id)
         or claims.exp <= int(time())
         or not compare_digest(claims.nonce.encode(), nonce.encode())
-        or not claims.email_verified
+    ):
+        raise InvalidIdentity
+    return claims
+
+
+def verify_subject(token: str, keys: KeySet, client_id: str, nonce: str) -> str:
+    return _verify_claims(GoogleSubjectClaims, token, keys, client_id, nonce).sub
+
+
+def verify_identity(token: str, keys: KeySet, client_id: str, nonce: str) -> GoogleIdentity:
+    claims = _verify_claims(GoogleClaims, token, keys, client_id, nonce)
+    if (
+        not claims.email_verified
         or claims.email.count("@") != 1
         or not all(claims.email.split("@"))
         or any(character.isspace() or ord(character) < 32 for character in claims.email)

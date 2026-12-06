@@ -5,17 +5,21 @@ from fastapi import FastAPI
 
 from app.adapters.checkpoint import CheckpointCipher
 from app.adapters.google_oidc import GoogleOIDC
+from app.adapters.google_workspace import GoogleWorkspace
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.llm import router as llm_router
 from app.api.readiness import router as readiness_router
 from app.api.runs import router as runs_router
+from app.api.workspace import router as workspace_router
 from app.core.llm import configured_llm
 from app.core.logging import configure_logging
-from app.core.settings import Settings
+from app.core.settings import WORKSPACE_CALLBACK_PATH, Settings
 from app.db.database import create_database
 from app.repositories.runs import RunRepository
+from app.repositories.workspace import WorkspaceRepository
 from app.services.runs import RunService
+from app.services.workspace import WorkspaceCipher, WorkspaceService
 
 
 @asynccontextmanager
@@ -25,6 +29,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     database = create_database(settings)
     app.state.database = database
     app.state.settings = settings
+    app.state.workspace = (
+        WorkspaceService(
+            WorkspaceRepository(database),
+            GoogleWorkspace(
+                settings.workspace_client_id,
+                settings.workspace_client_secret,
+                settings.frontend_url + WORKSPACE_CALLBACK_PATH,
+            ),
+            WorkspaceCipher(bytes.fromhex(settings.workspace_token_key.get_secret_value())),
+        )
+        if database is not None and settings.workspace_configured
+        else None
+    )
     app.state.runs = (
         RunService(
             RunRepository(database),
@@ -58,3 +75,4 @@ app.include_router(readiness_router)
 app.include_router(auth_router)
 app.include_router(llm_router)
 app.include_router(runs_router)
+app.include_router(workspace_router)

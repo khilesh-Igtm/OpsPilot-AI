@@ -64,14 +64,23 @@ The API exposes the server-generated run ID. It accepts no thread configuration,
 
 Demo text carries a `[demo]` prefix and the ephemeral generation routes add the success header `X-OpsPilot-Mode: demo`. Persistent responses expose the stored mode. Unsupported demo prompts return `422 demo_unsupported`.
 
+## Google Workspace permissions
+
+| Method and path | Access | Success |
+|---|---|---|
+| `GET /api/connections/google` | Active session | `200` with `status`, `gmail`, and `calendar` |
+| `POST /api/connections/google/authorize/{gmail|calendar}` | Active session, exact Origin, CSRF | `200` with Google's consent URL |
+| `GET /api/connections/google/callback` | Original active session, single-use state | `303` to a fixed account page with an allowlisted outcome |
+| `DELETE /api/connections/google` | Active session, exact Origin, CSRF | `204` after revocation or if already disconnected |
+
+Responses are non-cacheable. Status is one of `unconfigured`, `disconnected`, `connected`, `reconnect` or `revoking`. Capability booleans represent locally usable permissions. An external change is learned on a refresh or when a user reconnects. A conflicting in-flight operation returns `409`. Upstream failure returns `503` with a fixed diagnostic. Failed remote revocation leaves both capabilities disabled and permits retry. Access and refresh tokens stay server-side.
+
 ## Provisional later contracts
 
 Routes below are relative to `/api/v1`. JSON unless SSE. Authenticated operations enforce individual account ownership. Use a stable error envelope such as `{"error":{"code":"...","message":"...","request_id":"..."}}`. Never expose provider credentials or stack traces.
 | Method | Route | Result |
 |---|---|---|
 | GET | /connections | 200 sanitized connections |
-| GET | /connections/google/authorize | redirect to integration consent |
-| GET | /connections/google/callback | validate integration state and bind grant to signed-in owner |
 | DELETE | /connections/{id} | 204 disconnect |
 | POST | /conversations | 201 conversation |
 | GET | /conversations | 200 paginated list |

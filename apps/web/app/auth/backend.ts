@@ -8,9 +8,13 @@ export const authHeaders = {
 };
 
 export function fetchAuth(path: AuthPath, init: RequestInit, query?: URLSearchParams) {
+  return fetchApi(`/api/auth/${path}`, init, query);
+}
+
+export function fetchApi(path: `/api/${string}`, init: RequestInit, query?: URLSearchParams) {
   const origin = new URL(process.env.OPSPILOT_API_URL ?? "http://127.0.0.1:8000");
   if (!["http:", "https:"].includes(origin.protocol)) throw new Error("Invalid API origin");
-  const url = new URL(`/api/auth/${path}`, origin);
+  const url = new URL(path, origin);
   if (query) url.search = query.toString();
   return fetch(url, {
     ...init,

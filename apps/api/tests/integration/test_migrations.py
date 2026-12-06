@@ -67,7 +67,9 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             assert owner_fk["referred_table"] == "users"
             assert owner_fk.get("options", {}).get("ondelete") == "CASCADE"
             assert inspector.has_table("workflow_runs")
-            assert users_revision(connection) == "0004_workflow_runs"
+            assert inspector.has_table("workspace_grants")
+            assert inspector.has_table("workspace_consents")
+            assert users_revision(connection) == "0005_workspace_grants"
         command.check(migration_config)
 
         command.downgrade(migration_config, "0002_auth_sessions")
@@ -131,7 +133,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
             assert inspect(connection).has_table("users")
-            assert users_revision(connection) == "0004_workflow_runs"
+            assert users_revision(connection) == "0005_workspace_grants"
         command.check(migration_config)
     finally:
         engine.dispose()

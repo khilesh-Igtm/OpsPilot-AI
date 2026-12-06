@@ -7,8 +7,9 @@ import { ACCOUNT, signInPath, type SessionEnd } from "../auth/routes";
 import { authMessages, type Session } from "../auth/session";
 import { useAuthSession } from "../auth/use-auth-session";
 import { SessionPanel } from "./session-panel";
+import { WorkspacePanel } from "./workspace-panel";
 
-export function AccountSession({ signedIn }: { signedIn: boolean }) {
+export function AccountSession({ signedIn, workspaceOutcome }: { signedIn: boolean; workspaceOutcome?: string }) {
   const { state, refresh, pause, privateContent } = useAuthSession();
   const announced = useRef(false);
   const leaving = useRef(false);
@@ -50,18 +51,20 @@ export function AccountSession({ signedIn }: { signedIn: boolean }) {
         activityIntervalSeconds={activityIntervalSeconds}
         onSessionEnded={endSession}
         sessionSignal={signal}
+        workspaceOutcome={workspaceOutcome}
       />
     </div>
   );
 }
 
 function AccountActions({
-  session, activityIntervalSeconds, onSessionEnded, sessionSignal,
+  session, activityIntervalSeconds, onSessionEnded, sessionSignal, workspaceOutcome,
 }: {
   session: Session;
   activityIntervalSeconds: number;
   onSessionEnded: (reason?: SessionEnd) => void;
   sessionSignal: AbortSignal;
+  workspaceOutcome?: string;
 }) {
   const csrfToken = session.csrf_token;
   const [busy, setBusy] = useState(false);
@@ -126,6 +129,8 @@ function AccountActions({
         {busy && <p className="mt-3" role="status">Signing out…</p>}
         {error && <p className="mt-3 text-red-700" role="alert">{error}</p>}
       </section>
+      <WorkspacePanel csrfToken={csrfToken} signal={sessionSignal}
+        outcome={workspaceOutcome} onSessionEnded={onProtectedRequestRejected} />
       <SessionPanel
         csrfToken={csrfToken}
         activityIntervalSeconds={activityIntervalSeconds}

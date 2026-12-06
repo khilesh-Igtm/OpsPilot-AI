@@ -7,6 +7,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 CALLBACK_PATH = "/api/auth/google/callback"
+WORKSPACE_CALLBACK_PATH = "/api/connections/google/callback"
 
 
 def parse_postgres_url(value: SecretStr) -> URL:
@@ -44,6 +45,9 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: SecretStr = SecretStr("")
     google_redirect_uri: str = ""
+    workspace_client_id: str = ""
+    workspace_client_secret: SecretStr = SecretStr("")
+    workspace_token_key: SecretStr = SecretStr("")
     frontend_url: str = "http://127.0.0.1:3000"
     session_ttl_seconds: int = Field(default=604800, ge=60, le=2592000)
     session_idle_timeout_seconds: int = Field(default=86400, ge=2, le=2592000)
@@ -149,6 +153,34 @@ class Settings(BaseSettings):
             and self.google_client_secret.get_secret_value().strip()
             and self.google_redirect_uri
         )
+
+    @property
+    def workspace_configured(self) -> bool:
+        return bool(self.workspace_client_id)
+
+    @model_validator(mode="after")
+    def validate_workspace(self) -> "Settings":
+        key = self.workspace_token_key.get_secret_value()
+        configured = (
+            bool(self.workspace_client_id.strip()),
+            bool(self.workspace_client_secret.get_secret_value().strip()),
+            bool(key),
+        )
+        if any(configured) and (
+            not all(configured)
+            or not self.google_configured
+            or self.workspace_client_id.strip() == self.google_client_id.strip()
+            or len(key) != 64
+            or any(character not in "0123456789abcdefABCDEF" for character in key)
+            or (
+                self.checkpoint_key is not None
+                and key.lower() == self.checkpoint_key.get_secret_value().lower()
+            )
+        ):
+            raise ValueError(
+                "Configure Workspace with a separate client and a separate 32-byte key"
+            )
+        return self
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const signInPage = "/sign-in?next=%2Faccount";
+const workspaceURL = "/api/connections/google";
+const testOrigin = "http://127.0.0.1:13132";
 
 async function signIn(page: Page) {
   await page.goto(signInPage);
@@ -47,6 +49,43 @@ test("protected routing, cookie forwarding, account display, and logout", async 
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in\?/);
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
+});
+
+test("connects Workspace permissions incrementally and disconnects without ending login", async ({ page }) => {
+  await signIn(page);
+  const workspace = page.getByRole("region", { name: "Google Workspace" });
+  await expect(workspace.getByText("Disconnected", { exact: true })).toHaveCount(2);
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth?*", async (route) => {
+    await route.fulfill({
+      status: 303, headers: { location: `${testOrigin}${workspaceURL}/callback?state=workspace-test&code=synthetic` },
+    });
+  });
+  await workspace.getByRole("button", { name: "Connect Gmail metadata" }).click();
+  await expect(workspace.getByText("Connected", { exact: true })).toHaveCount(1);
+  await workspace.getByRole("button", { name: "Connect Calendar availability" }).click();
+  await expect(workspace.getByText("Connected", { exact: true })).toHaveCount(2);
+  await workspace.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+  await expect(workspace.getByText("Disconnected", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("browser@example.test")).toBeVisible();
+});
+
+test("handles denied Workspace consent and rejects proxy bypass attempts", async ({ page }) => {
+  await signIn(page);
+  const workspace = page.getByRole("region", { name: "Google Workspace" });
+  expect((await page.request.post(workspaceURL + "/authorize/gmail", {
+    headers: { Origin: testOrigin },
+  })).status()).toBe(403);
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth?*", async (route) => {
+    await route.fulfill({
+      status: 303, headers: { location: `${testOrigin}${workspaceURL}/callback?state=workspace-test&error=access_denied` },
+    });
+  });
+  await workspace.getByRole("button", { name: "Connect Gmail metadata" }).click();
+  await expect(workspace.getByRole("alert")).toContainText("consent was declined");
+  await setFixtureCookie(page, "fixture-workspace", "external");
+  await workspace.getByRole("button", { name: "Connect Gmail metadata" }).click();
+  await expect(workspace.getByText("Google Workspace could not complete the request. Try again.")).toBeVisible();
+  await expect(page).toHaveURL(/\/account\?workspace=denied$/);
 });
 
 test("invalid callback stays on the trusted app and shows an error", async ({ page }) => {
