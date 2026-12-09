@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { authorizationURL, connectionStatus, notices, WORKSPACE } from "./workspace-contract";
+import { GmailPanel } from "./gmail-panel";
 
 export function WorkspacePanel({
   csrfToken, signal, outcome, onSessionEnded,
@@ -53,7 +54,7 @@ export function WorkspacePanel({
     return () => local.abort();
   }, [readConnection, showConnection]);
 
-  async function mutate(capability?: "gmail" | "calendar") {
+  async function mutate(capability?: "gmail" | "calendar" | "gmail_readonly") {
     if (busy || signal.aborted) return;
     setBusy(true);
     setError("");
@@ -122,6 +123,17 @@ export function WorkspacePanel({
               );
             })}
           </ul>
+          {connection.gmail_agent_enabled && (
+            connection.gmail_readonly
+              ? !busy && <GmailPanel csrfToken={csrfToken} signal={signal} onSessionEnded={onSessionEnded}
+                onReconnect={() => void mutate("gmail_readonly")} />
+              : connection.status !== "revoking" && (
+                <button className="mt-4 block text-sm font-semibold underline disabled:opacity-50"
+                  type="button" disabled={busy} onClick={() => void mutate("gmail_readonly")}>
+                  {connection.status === "reconnect" ? "Reconnect Gmail read access" : "Grant Gmail read access"}
+                </button>
+              )
+          )}
           {connection.status !== "disconnected" && (
             <button className="mt-4 text-sm font-semibold underline disabled:opacity-50" type="button"
               disabled={busy} onClick={() => void mutate()}>

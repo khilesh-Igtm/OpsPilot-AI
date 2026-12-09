@@ -12,9 +12,10 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.adapters.google_oidc import InvalidIdentity, verify_subject
 
-type Capability = Literal["gmail", "calendar"]
+type Capability = Literal["gmail", "calendar", "gmail_readonly"]
 SCOPES: dict[Capability, str] = {
     "gmail": "https://www.googleapis.com/auth/gmail.metadata",
+    "gmail_readonly": "https://www.googleapis.com/auth/gmail.readonly",
     "calendar": "https://www.googleapis.com/auth/calendar.freebusy",
 }
 IDENTITY_SCOPES = {"openid"}

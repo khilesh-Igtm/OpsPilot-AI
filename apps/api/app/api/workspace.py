@@ -34,9 +34,11 @@ async def status(request: Request, response: Response, owner: CurrentOwner) -> W
     response.headers.update(PRIVATE)
     service = workspace(request)
     try:
-        return (
-            await service.status(owner.scope) if service else WorkspaceStatus(status="unconfigured")
-        )
+        if service is None:
+            return WorkspaceStatus(status="unconfigured")
+        connection = await service.status(owner.scope)
+        connection.gmail_agent_enabled = settings_for(request).gmail_agent_enabled
+        return connection
     except WorkspaceError as error:
         raise failure(error.code) from None
     except (SQLAlchemyError, TimeoutError):
@@ -51,7 +53,9 @@ async def authorize(
     owner: OwnerMutation,
 ) -> AuthorizeURL:
     service = workspace(request)
-    if service is None:
+    if service is None or (
+        capability == "gmail_readonly" and not settings_for(request).gmail_agent_enabled
+    ):
         raise failure("unavailable")
     try:
         url = await service.start(owner.scope, owner.principal.session.id, capability)
@@ -82,7 +86,9 @@ async def callback(request: Request) -> RedirectResponse:
         owner = current_owner(await current_user(request))
         flow = await service.consume(owner.scope, owner.principal.session.id, state)
         code, denied = query.get("code", ""), query.get("error")
-        if denied == "access_denied" and not code:
+        if flow.capability == "gmail_readonly" and not settings.gmail_agent_enabled:
+            outcome = "unavailable"
+        elif denied == "access_denied" and not code:
             outcome = "denied"
         elif denied is not None or not 0 < len(code) <= 4096:
             outcome = "invalid"

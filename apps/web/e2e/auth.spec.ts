@@ -4,6 +4,40 @@ const signInPage = "/sign-in?next=%2Faccount";
 const workspaceURL = "/api/connections/google";
 const testOrigin = "http://127.0.0.1:13132";
 
+test("upgrades Gmail read access and shows private grounded follow-ups", async ({ page }) => {
+  await setFixtureCookie(page, "fixture-gmail", "enabled");
+  await signIn(page);
+  expect(await (await page.request.get(workspaceURL)).json()).toMatchObject({
+    gmail_agent_enabled: true,
+    gmail_readonly: false,
+  });
+  const workspace = page.getByRole("region", { name: "Google Workspace" });
+  await expect(workspace.getByRole("button", { name: "Grant Gmail read access" })).toBeVisible();
+  await page.route("https://accounts.google.com/**", (route) =>
+    route.fulfill({
+      status: 303, headers: { location: `${testOrigin}${workspaceURL}/callback?state=workspace-test&code=synthetic` },
+    }),
+  );
+  await workspace.getByRole("button", { name: "Grant Gmail read access" }).click();
+  const gmail = page.getByRole("region", { name: "Gmail follow-ups" });
+  const missingProof = await page.request.post("/api/v1/gmail/workflows", { data: { action: "unread" } });
+  expect(missingProof.status()).toBe(403);
+  const response = page.waitForResponse((entry) => entry.url().endsWith("/api/v1/gmail/workflows"));
+  await gmail.getByRole("button", { name: "Find follow-ups" }).click();
+  const returned = await response;
+  expect(returned.headers()["cache-control"]).toContain("no-store");
+  expect(await returned.text()).not.toContain("synthetic-upstream-only");
+  await expect(gmail.getByText("Possible follow-up on your last sent message")).toBeVisible();
+  await expect(gmail.getByText("<img src=x onerror=alert(1)> Review the estimate", { exact: true })).toBeVisible();
+  await expect(gmail.locator("img")).toHaveCount(0);
+  await setFixtureCookie(page, "fixture-gmail-error", "reconnect");
+  await gmail.getByRole("button", { name: "Find follow-ups" }).click();
+  await expect(gmail.getByRole("button", { name: "Reconnect Gmail read access" })).toBeVisible();
+  await expect(gmail.getByText("Synthetic proposal")).toHaveCount(0);
+  await workspace.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+  await expect(gmail).toHaveCount(0);
+});
+
 async function signIn(page: Page) {
   await page.goto(signInPage);
   await page.getByRole("button", { name: "Continue with Google" }).click();

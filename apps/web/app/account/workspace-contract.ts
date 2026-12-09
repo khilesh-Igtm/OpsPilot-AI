@@ -18,7 +18,11 @@ export function connectionStatus(value: unknown) {
     !("gmail" in value) || typeof value.gmail !== "boolean" ||
     !("calendar" in value) || typeof value.calendar !== "boolean"
   ) return null;
-  return { status: value.status, gmail: value.gmail, calendar: value.calendar };
+  return {
+    status: value.status, gmail: value.gmail, calendar: value.calendar,
+    gmail_readonly: "gmail_readonly" in value && value.gmail_readonly === true,
+    gmail_agent_enabled: "gmail_agent_enabled" in value && value.gmail_agent_enabled === true,
+  };
 }
 
 export function authorizationURL(value: unknown) {

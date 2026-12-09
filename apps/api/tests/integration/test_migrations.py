@@ -69,7 +69,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             assert inspector.has_table("workflow_runs")
             assert inspector.has_table("workspace_grants")
             assert inspector.has_table("workspace_consents")
-            assert users_revision(connection) == "0005_workspace_grants"
+            assert users_revision(connection) == "0006_gmail_readonly"
         command.check(migration_config)
 
         command.downgrade(migration_config, "0002_auth_sessions")
@@ -109,6 +109,27 @@ def test_upgrade_downgrade_reupgrade_and_drift(
                 ).scalar_one()
                 is True
             )
+        command.downgrade(migration_config, "0005_workspace_grants")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO workspace_grants "
+                    "(owner_id, version, status, gmail, calendar, ciphertext) "
+                    "VALUES (:user_id, 1, 'connected', true, true, :cipher)"
+                ),
+                {"user_id": ids["user_id"], "cipher": b"migration-fixture"},
+            )
+        command.upgrade(migration_config, "head")
+        with engine.connect() as connection:
+            assert tuple(
+                connection.execute(
+                    text(
+                        "SELECT status, gmail, calendar, gmail_readonly, ciphertext "
+                        "FROM workspace_grants"
+                    )
+                ).one()
+            ) == ("connected", True, True, False, b"migration-fixture")
+        command.check(migration_config)
         command.downgrade(migration_config, "0002_auth_sessions")
         with engine.connect() as connection:
             assert (
@@ -133,7 +154,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
             assert inspect(connection).has_table("users")
-            assert users_revision(connection) == "0005_workspace_grants"
+            assert users_revision(connection) == "0006_gmail_readonly"
         command.check(migration_config)
     finally:
         engine.dispose()

@@ -1,5 +1,12 @@
 # API contracts
 
+## Gmail workflow API
+
+- `POST /api/connections/google/authorize/gmail_readonly` initiates incremental consent when Gmail workflows are enabled. Workspace status adds `gmail_readonly` and `gmail_agent_enabled` booleans. Existing Gmail Metadata and Calendar permission fields remain.
+- `POST /api/v1/gmail/workflows` accepts session authentication, the exact configured Origin and the session CSRF proof. JSON accepts `action` with `unread`, `search`, `message`, `thread`, `follow_ups` or `draft`. Only `search` requires `query`. Actions `message`, `thread` and `draft` require a Gmail resource ID in `target`. Other fields are forbidden. The maximum request body is 1,024 bytes.
+- A private, non-cacheable success contains `items`, `partial` and nullable `draft`. Evidence includes message ID, thread ID when available, provider timestamp when available, subject, excerpt, inferred direction, Gmail flags and an advisory recommendation. No identities, credentials or per-client account selection are accepted.
+- Errors use sanitized `detail.code` values in FastAPI. The same-origin proxy returns `status` and a known `code` or null. Key responses include 401 for sign-in, 403 for scope or policy denial, 404 for unavailable resources, 409 for reconnect or a busy grant, 429 for throttling, 502 for unusable provider data, 503 for disabled or unavailable service, and 504 for a read deadline. See [Gmail setup](GMAIL_SETUP.md) for detailed behavior.
+
 ## Phase 1.2
 
 FastAPI `GET /health` returns HTTP 200 and `{"status":"ok"}` when the API process is responding. It makes no database or provider checks. The browser calls Next.js `GET /api/health` on the web origin. The route verifies the upstream liveness response and returns HTTP 503 with `{"status":"unavailable"}` on a timeout, connection failure, unsuccessful status, or invalid response. The proxy response is non-cacheable.

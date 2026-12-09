@@ -1,5 +1,7 @@
 # Architecture
 ## Components
+
+Phase 3.2 uses Google's hosted Gmail MCP read tools. The same-origin account workflow authenticates through the existing owner and CSRF dependencies, resolves the owner's incremental Workspace grant, and runs the existing LangGraph with deterministic routing and request-local tools. The graph receives completion counts. Email and derived evidence live only in the workflow request and owner response. See [Gmail setup](GMAIL_SETUP.md) and [ADR 0022](adr/0022-read-only-gmail-workflows.md).
 OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
 
 Phase 1.3.1 adds SQLAlchemy async access over Psycopg 3, the users table, and explicit Alembic migrations. Phase 1.3.2 adds Google OIDC and server-side sessions. Every session and resource belongs to an individual account. Phase 2.4 runs read-only tool calls through an in-memory LangGraph graph. A future PostgreSQL-backed executor still needs restart and replay validation. Google Workspace MCP is the preferred Phase 3 candidate for Gmail and Calendar. Later browser speech recognition needs an editable transcript and text fallback. Redis, Celery, microservices, and shared team workspaces are deferred. Production hosting remains open.

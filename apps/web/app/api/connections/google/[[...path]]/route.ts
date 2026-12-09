@@ -16,7 +16,7 @@ function error(status: number) {
 async function forward(request: Request, context: Context) {
   const path = (await context.params).path?.join("/") ?? "";
   const callback = path === "callback";
-  const authorize = path === "authorize/gmail" || path === "authorize/calendar";
+  const authorize = ["authorize/gmail", "authorize/calendar", "authorize/gmail_readonly"].includes(path);
   if (path && !callback && !authorize) return error(404);
   if (
     (callback && request.method !== "GET") || (authorize && request.method !== "POST") ||

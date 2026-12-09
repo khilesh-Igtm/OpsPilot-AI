@@ -38,19 +38,19 @@ class GenerationPolicy:
     requests_per_minute: int
 
 
-class LLMService:
+class RequestAdmission:
     def __init__(
         self,
-        provider: LLMProvider,
-        policy: GenerationPolicy,
         *,
-        tool_runner: ToolRunner | None = None,
-        mode: RunMode = "live",
+        timeout_seconds: float,
+        concurrency: int,
+        user_requests_per_minute: int,
+        requests_per_minute: int,
     ) -> None:
-        self._provider = provider
-        self._policy = policy
-        self._tool_runner = tool_runner
-        self.mode = mode
+        self._timeout_seconds = timeout_seconds
+        self._concurrency = concurrency
+        self._user_requests_per_minute = user_requests_per_minute
+        self._requests_per_minute = requests_per_minute
         self._in_flight = 0
         self._admissions: deque[tuple[float, UUID]] = deque()
         self._by_account: Counter[UUID] = Counter()
@@ -63,14 +63,14 @@ class LLMService:
             if self._by_account[expired] == 0:
                 del self._by_account[expired]
 
-        if len(self._admissions) >= self._policy.requests_per_minute:
+        if len(self._admissions) >= self._requests_per_minute:
             raise GenerationError(
                 FailureCode.RATE_LIMIT, retry_after=ceil(self._admissions[0][0] - now)
             )
-        if self._by_account[account] >= self._policy.user_requests_per_minute:
+        if self._by_account[account] >= self._user_requests_per_minute:
             next_slot = next(expiry for expiry, owner in self._admissions if owner == account)
             raise GenerationError(FailureCode.RATE_LIMIT, retry_after=ceil(next_slot - now))
-        if self._in_flight >= self._policy.concurrency:
+        if self._in_flight >= self._concurrency:
             raise GenerationError(FailureCode.BUSY, retry_after=1)
 
         self._admissions.append((now + 60, account))
@@ -82,13 +82,34 @@ class LLMService:
         # Admission and release have no await. One service belongs to one worker event loop.
         self._admit(account)
         try:
-            deadline = asyncio.get_running_loop().time() + self._policy.timeout_seconds
+            deadline = asyncio.get_running_loop().time() + self._timeout_seconds
             async with asyncio.timeout_at(deadline):
                 yield deadline
         except TimeoutError:
             raise GenerationError(FailureCode.TIMEOUT) from None
         finally:
             self._in_flight -= 1
+
+
+class LLMService(RequestAdmission):
+    def __init__(
+        self,
+        provider: LLMProvider,
+        policy: GenerationPolicy,
+        *,
+        tool_runner: ToolRunner | None = None,
+        mode: RunMode = "live",
+    ) -> None:
+        super().__init__(
+            timeout_seconds=policy.timeout_seconds,
+            concurrency=policy.concurrency,
+            user_requests_per_minute=policy.user_requests_per_minute,
+            requests_per_minute=policy.requests_per_minute,
+        )
+        self._provider = provider
+        self._policy = policy
+        self._tool_runner = tool_runner
+        self.mode = mode
 
     async def generate(self, account: UUID, request: GenerationRequest) -> GenerationResult:
         async with self.admission(account):

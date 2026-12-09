@@ -55,6 +55,8 @@ class WorkspaceStatus(BaseModel):
     status: str
     gmail: bool = False
     calendar: bool = False
+    gmail_readonly: bool = False
+    gmail_agent_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +97,9 @@ class WorkspaceService:
         active = grant.status == "connected"
         return WorkspaceStatus(
             status=grant.status,
-            gmail=active and grant.gmail,
+            gmail=active and (grant.gmail or grant.gmail_readonly),
             calendar=active and grant.calendar,
+            gmail_readonly=active and grant.gmail_readonly,
         )
 
     async def start(self, scope: OwnerScope, session_id: UUID, capability: Capability) -> str:
@@ -171,10 +174,14 @@ class WorkspaceService:
         if tokens.scopes is None:
             return required
         actual = {name for name, uri in SCOPES.items() if uri in tokens.scopes}
-        if (
-            not required <= actual <= permitted
-            or tokens.scopes - {SCOPES[name] for name in actual} - IDENTITY_SCOPES
-        ):
+        accepted_uris = {SCOPES[name] for name in actual}
+        # Google may omit the redundant metadata scope from an incremental grant.
+        if "gmail_readonly" in actual:
+            if "gmail" in permitted:
+                actual.add("gmail")
+            else:
+                actual.discard("gmail")
+        if not required <= actual <= permitted or tokens.scopes - accepted_uris - IDENTITY_SCOPES:
             raise WorkspaceError("insufficient")
         return actual
 
@@ -210,6 +217,7 @@ class WorkspaceService:
         async with self._fenced(claim) as grant:
             grant.status = "connected"
             grant.gmail, grant.calendar = "gmail" in granted, "calendar" in granted
+            grant.gmail_readonly = "gmail_readonly" in granted
             grant.ciphertext = cipher
             grant.expires_at = utc_now() + timedelta(seconds=tokens.expires_in)
 
@@ -242,15 +250,21 @@ class WorkspaceService:
                 raise WorkspaceError("reconnect")
             await self._save(claim, tokens, refresh, approved)
 
-    async def access_token(self, scope: OwnerScope, capability: Capability) -> SecretStr:
+    async def access_token(
+        self, scope: OwnerScope, capability: Capability, *, rejected: SecretStr | None = None
+    ) -> SecretStr:
         grant = await self._repo.read(scope)
         self._require(grant, capability)
         assert grant is not None
         if grant.expires_at and grant.expires_at > utc_now() + timedelta(seconds=60):
-            return self._credentials(grant).access
-        return await self._refresh(scope, capability)
+            access = self._credentials(grant).access
+            if access != rejected:
+                return access
+        return await self._refresh(scope, capability, rejected=rejected)
 
-    async def _refresh(self, scope: OwnerScope, capability: Capability | None) -> SecretStr:
+    async def _refresh(
+        self, scope: OwnerScope, capability: Capability | None, *, rejected: SecretStr | None = None
+    ) -> SecretStr:
         async with self._claim(scope) as (claim, current):
             self._require(current, capability)
             credentials = self._credentials(current)
@@ -258,6 +272,7 @@ class WorkspaceService:
                 capability is not None
                 and current.expires_at
                 and current.expires_at > utc_now() + timedelta(seconds=60)
+                and credentials.access != rejected
             ):
                 return credentials.access
             try:
@@ -279,7 +294,11 @@ class WorkspaceService:
     def _require(grant: WorkspaceGrant | None, capability: Capability | None) -> None:
         if grant is None or grant.status != "connected":
             raise WorkspaceError("reconnect")
-        if capability is not None and capability not in capabilities(grant):
+        if (
+            capability is not None
+            and capability not in capabilities(grant)
+            and not (capability == "gmail" and grant.gmail_readonly)
+        ):
             raise WorkspaceError("insufficient")
 
     async def disconnect(self, scope: OwnerScope) -> None:
@@ -291,6 +310,7 @@ class WorkspaceService:
                 grant.version += 1
                 grant.status = "revoking"
                 grant.gmail = grant.calendar = False
+                grant.gmail_readonly = False
             if current.ciphertext is not None:
                 await self._provider.revoke(self._credentials(current).refresh)
             async with self._fenced(claim) as grant:

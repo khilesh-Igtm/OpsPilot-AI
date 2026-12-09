@@ -103,10 +103,14 @@ createServer((request, response) => {
       const capabilities = workspace.get(proof);
       return json(200, {
         status: capabilities?.size ? "connected" : "disconnected",
-        gmail: capabilities?.has("gmail") ?? false, calendar: capabilities?.has("calendar") ?? false,
+        gmail: capabilities?.has("gmail") || capabilities?.has("gmail_readonly") || false,
+        calendar: capabilities?.has("calendar") ?? false,
+        gmail_readonly: capabilities?.has("gmail_readonly") ?? false,
+        gmail_agent_enabled: cookies.includes("fixture-gmail=enabled"),
       });
     }
     case "/api/connections/google/authorize/gmail":
+    case "/api/connections/google/authorize/gmail_readonly":
     case "/api/connections/google/authorize/calendar": {
       if (!signedIn) return json(401, { detail: "Sign in required" });
       if (!canMutate) return json(403, { detail: "Forbidden" });
@@ -127,6 +131,19 @@ createServer((request, response) => {
       workspace.set(proof, capabilities);
       return redirect("/account?workspace=connected");
     }
+    case "/api/v1/gmail/workflows":
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      if (!workspace.get(proof)?.has("gmail_readonly")) return json(403, { detail: { code: "insufficient" } });
+      if (cookies.includes("fixture-gmail-error=reconnect")) return json(409, { detail: { code: "reconnect" } });
+      return json(200, {
+        items: [{
+          message_id: "example-one", thread_id: "thread-one", timestamp: "2026-01-01T00:00:00Z",
+          subject: "Synthetic proposal", excerpt: "<img src=x onerror=alert(1)> Review the estimate",
+          direction: "outbound", unread: false, important: true, recommendation: "awaiting_reply",
+        }],
+        partial: true, draft: null, secret: "synthetic-upstream-only",
+      });
     case "/api/auth/logout":
     case "/api/auth/logout-all":
       if (!canMutate) {

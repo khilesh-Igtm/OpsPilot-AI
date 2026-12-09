@@ -94,6 +94,7 @@ class RunContext(TypedDict):
     infer: InferTurn
     deadline: float
     before_node: Callable[[], Awaitable[None]] | None
+    registry: ToolRegistry
 
 
 def _after_inference(state: AgentState) -> Literal["execute", "end"]:
@@ -145,7 +146,10 @@ class ToolRunner:
         checkpointer: BaseCheckpointSaver[int] | None = None,
         config: RunnableConfig | None = None,
         before_node: Callable[[], Awaitable[None]] | None = None,
+        registry: ToolRegistry | None = None,
     ) -> WorkflowCompletion:
+        if registry is not None and checkpointer is not None:
+            raise ValueError("Request tools cannot be checkpointed")
         state = await self._run_graph(
             prompt,
             infer,
@@ -153,6 +157,7 @@ class ToolRunner:
             checkpointer=checkpointer,
             config=config,
             before_node=before_node,
+            registry=registry or self._registry,
         )
         if state["failure"] is not None:
             raise GenerationError(state["failure"])
@@ -169,6 +174,7 @@ class ToolRunner:
         checkpointer: BaseCheckpointSaver[int] | None = None,
         config: RunnableConfig | None = None,
         before_node: Callable[[], Awaitable[None]] | None = None,
+        registry: ToolRegistry | None = None,
     ) -> AgentState:
         initial = (
             None
@@ -197,7 +203,12 @@ class ToolRunner:
             with tracing_context(enabled=False, parent="ignore"):
                 result = await graph.ainvoke(
                     initial,
-                    context={"infer": infer, "deadline": deadline, "before_node": before_node},
+                    context={
+                        "infer": infer,
+                        "deadline": deadline,
+                        "before_node": before_node,
+                        "registry": registry or self._registry,
+                    },
                     config={
                         **(config or {}),
                         "recursion_limit": self._recursion_limit,
@@ -231,7 +242,7 @@ class ToolRunner:
             attempts += 1
             return ToolTurnRequest(
                 state["prompt"].prompt,
-                self._registry.definitions,
+                runtime.context["registry"].definitions,
                 state["history"],
                 limit,
                 AGENT_INSTRUCTION,
@@ -301,7 +312,7 @@ class ToolRunner:
             prepared: list[PreparedTool] = []
             for index, call in enumerate(turn.calls):
                 active_index = index
-                prepared.append(self._registry.prepare(call))
+                prepared.append(runtime.context["registry"].prepare(call))
             active_index = None
 
             results: list[ToolResult] = []

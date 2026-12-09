@@ -5,7 +5,7 @@
 1. Use a dedicated Google Cloud project for Workspace authorization. Create a **Web application** OAuth client in it. Keep the sign-in client in its existing project. Google revokes grants project-wide, so a separate client in the sign-in project gives weaker isolation. [Google revocation behavior](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 2. Enable Gmail API and Google Calendar API in the Workspace project. Configure Google Auth Platform Branding, Audience and Data Access. For External Testing, add the Google accounts that will run the consent checks. [Google consent setup](https://developers.google.com/workspace/guides/configure-oauth-consent)
 3. Register `http://127.0.0.1:3000/api/connections/google/callback` as an authorized redirect URI for the default local frontend origin. Use the exact configured `OPSPILOT_FRONTEND_URL` plus the callback path. Register the HTTPS equivalent for a hosted deployment.
-4. Keep the scopes limited to `openid`, `https://www.googleapis.com/auth/gmail.metadata` and `https://www.googleapis.com/auth/calendar.freebusy`. The backend requests only the selected capability in each consent step. Gmail metadata is a restricted scope. Review Google's verification, assessment and data-use obligations before enabling external users or processing restricted data. [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) · [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
+4. Phase 3.1 uses `openid`, `https://www.googleapis.com/auth/gmail.metadata` and `https://www.googleapis.com/auth/calendar.freebusy`. The backend requests only the selected capability in each consent step. For the optional Phase 3.2 read-only upgrade and MCP requirements, see [Gmail setup](GMAIL_SETUP.md). Review Google's verification, assessment and data-use obligations before enabling external users or processing restricted data. [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) · [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
 
 ## Configure OpsPilot
 
@@ -27,7 +27,7 @@ Sign in with the configured account, open **Your account**, and connect Gmail me
 - **Invalid or expired callback.** Start a new consent from the original browser and account. A newer start replaces an earlier link. Consent expires after ten minutes.
 - **Insufficient scope or reconnect.** Check the test-user allowlist and selected permissions. Opening or reloading the account page checks a connected grant with Google. If Google rejects the grant or a required scope is gone, both permissions turn off and the panel offers reconnection.
 - **Revocation pending.** Access is blocked locally while Google is unavailable. Retry disconnect. For revocation from the Google Account page, allow for Google propagation and then reload OpsPilot. An already open page only knows the result of its last status request.
-- **Policy boundary.** This phase stores authorization only. Evaluate Workspace MCP or `gwscli` compatibility and applicable controls before connecting these grants to the agent. [Workspace rollout](https://developers.google.com/workspace/guides/quota-usage-tiers)
+- **Policy boundary.** Phase 3.1 stores authorization. Phase 3.2 optionally uses Gmail MCP with a separate read-only consent action and local processing. [Gmail data-use gate](GMAIL_SETUP.md#data-use-release-gate)
 
 ## Scope and Testing mode limits
 
