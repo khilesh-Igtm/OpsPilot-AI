@@ -20,6 +20,15 @@ class AuthorizeURL(BaseModel):
     url: str
 
 
+def capability_enabled(request: Request, capability: str) -> bool:
+    settings = settings_for(request)
+    if capability == "gmail_readonly":
+        return settings.gmail_agent_enabled
+    if capability == "calendar_events":
+        return settings.calendar_agent_enabled
+    return True
+
+
 def workspace(request: Request) -> WorkspaceService | None:
     return cast(WorkspaceService | None, request.app.state.workspace)
 
@@ -38,6 +47,7 @@ async def status(request: Request, response: Response, owner: CurrentOwner) -> W
             return WorkspaceStatus(status="unconfigured")
         connection = await service.status(owner.scope)
         connection.gmail_agent_enabled = settings_for(request).gmail_agent_enabled
+        connection.calendar_agent_enabled = settings_for(request).calendar_agent_enabled
         return connection
     except WorkspaceError as error:
         raise failure(error.code) from None
@@ -53,9 +63,7 @@ async def authorize(
     owner: OwnerMutation,
 ) -> AuthorizeURL:
     service = workspace(request)
-    if service is None or (
-        capability == "gmail_readonly" and not settings_for(request).gmail_agent_enabled
-    ):
+    if service is None or not capability_enabled(request, capability):
         raise failure("unavailable")
     try:
         url = await service.start(owner.scope, owner.principal.session.id, capability)
@@ -86,7 +94,7 @@ async def callback(request: Request) -> RedirectResponse:
         owner = current_owner(await current_user(request))
         flow = await service.consume(owner.scope, owner.principal.session.id, state)
         code, denied = query.get("code", ""), query.get("error")
-        if flow.capability == "gmail_readonly" and not settings.gmail_agent_enabled:
+        if not capability_enabled(request, flow.capability):
             outcome = "unavailable"
         elif denied == "access_denied" and not code:
             outcome = "denied"

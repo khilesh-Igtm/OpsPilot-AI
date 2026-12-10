@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy import select, update
 
+from app.adapters.calendar import GoogleCalendar
 from app.adapters.gmail import GoogleGmail
 from app.adapters.google_workspace import (
     SCOPES,
@@ -18,6 +19,7 @@ from app.adapters.google_workspace import (
     WorkspaceError,
 )
 from app.api.auth import router as auth_router
+from app.api.calendar import router as calendar_router
 from app.api.gmail import router as gmail_router
 from app.api.workspace import router
 from app.core.settings import Settings
@@ -25,6 +27,7 @@ from app.db.database import Database
 from app.db.ownership import OwnerScope
 from app.models import WorkspaceConsent, WorkspaceGrant
 from app.repositories.workspace import WorkspaceRepository
+from app.services.calendar import CalendarService
 from app.services.gmail import GmailService
 from app.services.workspace import WorkspaceCipher, WorkspaceService
 from tests.integration.test_authorization import Caller, add_caller
@@ -33,6 +36,7 @@ from tests.oidc_fixture import ORIGIN, FakeGoogle
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
 BASE = "/api/connections/google"
 GMAIL = "/api/v1/gmail/workflows"
+CALENDAR = "/api/v1/calendar/workflows"
 
 
 class Provider:
@@ -95,6 +99,7 @@ async def workspace(
     api.include_router(router)
     api.include_router(auth_router)
     api.include_router(gmail_router)
+    api.include_router(calendar_router)
     api.state.database = database
     api.state.google = FakeGoogle().provider()
     api.state.settings = Settings(
@@ -102,6 +107,7 @@ async def workspace(
         auth_local_development=True,
         session_cookie_secure=False,
         gmail_agent_enabled=True,
+        calendar_agent_enabled=True,
     )
     provider = Provider()
     service = WorkspaceService(
@@ -113,6 +119,26 @@ async def workspace(
     def gmail_response(request: httpx2.Request) -> httpx2.Response:
         provider.gmail_reads += 1
         assert request.headers["authorization"] == "Bearer synthetic-renewed"
+        if request.url.host == "calendarmcp.googleapis.com":
+            return httpx2.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "structuredContent": {
+                            "events": [
+                                {
+                                    "id": "test-event",
+                                    "summary": "Synthetic meeting",
+                                    "start": {"dateTime": "2090-03-08T10:00:00Z"},
+                                    "end": {"dateTime": "2090-03-08T11:00:00Z"},
+                                }
+                            ],
+                        }
+                    },
+                },
+            )
         data = {
             "id": "synthetic-thread",
             "messages": [
@@ -134,9 +160,11 @@ async def workspace(
         httpx2.AsyncClient(transport=transport, base_url=ORIGIN) as second,
     ):
         api.state.gmail = GmailService(GoogleGmail(gmail), service, 72)
+        api.state.calendar = CalendarService(GoogleCalendar(gmail), service, GoogleGmail(gmail))
         assert (await first.get(BASE)).status_code == 401
         assert (await first.post(BASE + "/authorize/gmail")).status_code == 401
         assert (await first.post(GMAIL, json={"action": "unread"})).status_code == 401
+        assert (await first.post(CALENDAR, json={"action": "day"})).status_code == 401
         one = await add_caller(database, first, "alice-workspace")
         two = await add_caller(database, second, "bob-workspace")
         yield one, two, provider, service
@@ -156,6 +184,37 @@ async def callback(caller: Caller, state: str, **params: str) -> str:
     assert response.headers["cache-control"] == "no-store"
     assert "set-cookie" not in response.headers
     return response.headers["location"]
+
+
+async def test_calendar_upgrade_preserves_existing_grants_and_enforces_owner(
+    workspace: tuple[Caller, Caller, Provider, WorkspaceService],
+) -> None:
+    alice, bob, provider, service = workspace
+    upgrades: tuple[Capability, ...] = ("calendar", "gmail_readonly", "calendar_events")
+    for capability in upgrades:
+        if capability == "calendar_events":
+            state = await start(alice, capability)
+            assert (await callback(alice, state, code="synthetic-code")).endswith(
+                "workspace=insufficient"
+            )
+        provider.scopes = (
+            frozenset({SCOPES[capability]})
+            if capability == "calendar"
+            else provider.scopes | {SCOPES[capability]}
+        )
+        state = await start(alice, capability)
+        assert (await callback(alice, state, code="synthetic-code")).endswith("workspace=connected")
+    status = (await alice.http.get(BASE)).json()
+    assert status["calendar_events"] is status["calendar"] is status["gmail_readonly"] is True
+    command = {"action": "day", "day": "2090-03-08", "zone": "UTC"}
+    assert (await alice.http.post(CALENDAR, json=command)).status_code == 403
+    assert (await bob.http.post(CALENDAR, json=command, headers=bob.headers)).status_code == 409
+    response = await alice.http.post(CALENDAR, json=command, headers=alice.headers)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.json()["events"][0]["id"] == "test-event"
+    assert "synthetic-renewed" not in response.text
+    await service.disconnect(OwnerScope(alice.user_id))
+    assert (await alice.http.post(CALENDAR, json=command, headers=alice.headers)).status_code == 409
 
 
 async def test_readonly_upgrade_preserves_calendar_and_scopes_gmail_to_owner(
@@ -235,6 +294,8 @@ async def test_incremental_consent_permissions_owner_and_replay(
         "calendar": False,
         "gmail_readonly": False,
         "gmail_agent_enabled": True,
+        "calendar_events": False,
+        "calendar_agent_enabled": True,
     }
     provider.scopes = frozenset({SCOPES["gmail"], SCOPES["calendar"]})
     provider.refresh_secret = None
@@ -251,6 +312,8 @@ async def test_incremental_consent_permissions_owner_and_replay(
         "calendar": True,
         "gmail_readonly": False,
         "gmail_agent_enabled": True,
+        "calendar_events": False,
+        "calendar_agent_enabled": True,
     }
     assert "synthetic-access" not in response.text and "synthetic-refresh" not in response.text
     async with database.sessions() as session:
@@ -382,6 +445,8 @@ async def test_status_rechecks_project_wide_revocation_before_local_expiry(
         "calendar": False,
         "gmail_readonly": False,
         "gmail_agent_enabled": True,
+        "calendar_events": False,
+        "calendar_agent_enabled": True,
     }
     assert (await alice.http.get("/api/auth/me")).status_code == 200
     for capability in ("gmail", "calendar"):

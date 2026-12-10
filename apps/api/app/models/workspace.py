@@ -24,6 +24,7 @@ class WorkspaceGrant(Base):
     gmail: Mapped[bool]
     gmail_readonly: Mapped[bool] = mapped_column(server_default=false())
     calendar: Mapped[bool]
+    calendar_events: Mapped[bool] = mapped_column(server_default=false())
     ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     claim: Mapped[UUID | None]

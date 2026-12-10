@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { authorizationURL, connectionStatus, notices, WORKSPACE } from "./workspace-contract";
 import { GmailPanel } from "./gmail-panel";
+import { CalendarPanel } from "./calendar-panel";
 
 export function WorkspacePanel({
   csrfToken, signal, outcome, onSessionEnded,
@@ -15,6 +16,7 @@ export function WorkspacePanel({
   const [connection, setConnection] = useState<ReturnType<typeof connectionStatus>>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [emailTarget, setEmailTarget] = useState<string | null>(null);
 
   const request = useCallback(async (path = "", method = "GET", local?: AbortSignal) => {
     const timeLimit = AbortSignal.timeout(16_000);
@@ -54,9 +56,10 @@ export function WorkspacePanel({
     return () => local.abort();
   }, [readConnection, showConnection]);
 
-  async function mutate(capability?: "gmail" | "calendar" | "gmail_readonly") {
+  async function mutate(capability?: "gmail" | "calendar" | "gmail_readonly" | "calendar_events") {
     if (busy || signal.aborted) return;
     setBusy(true);
+    setEmailTarget(null);
     setError("");
     try {
       const response = await request(capability ? `/authorize/${capability}` : "", capability ? "POST" : "DELETE");
@@ -126,11 +129,26 @@ export function WorkspacePanel({
           {connection.gmail_agent_enabled && (
             connection.gmail_readonly
               ? !busy && <GmailPanel csrfToken={csrfToken} signal={signal} onSessionEnded={onSessionEnded}
-                onReconnect={() => void mutate("gmail_readonly")} />
+                onReconnect={() => void mutate("gmail_readonly")}
+                onPlanMeeting={connection.calendar_events && connection.calendar_agent_enabled ? (id) => {
+                  setEmailTarget(id);
+                  document.getElementById("calendar-heading")?.focus();
+                } : undefined} />
               : connection.status !== "revoking" && (
                 <button className="mt-4 block text-sm font-semibold underline disabled:opacity-50"
                   type="button" disabled={busy} onClick={() => void mutate("gmail_readonly")}>
                   {connection.status === "reconnect" ? "Reconnect Gmail read access" : "Grant Gmail read access"}
+                </button>
+              )
+          )}
+          {connection.calendar_agent_enabled && (
+            connection.calendar_events
+              ? !busy && <CalendarPanel key={emailTarget ?? "calendar"} csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
+                onSessionEnded={onSessionEnded} onReconnect={() => void mutate("calendar_events")} />
+              : connection.status !== "revoking" && (
+                <button className="mt-4 block text-sm font-semibold underline disabled:opacity-50"
+                  type="button" disabled={busy} onClick={() => void mutate("calendar_events")}>
+                  {connection.status === "reconnect" ? "Reconnect Calendar event read access" : "Grant Calendar event read access"}
                 </button>
               )
           )}

@@ -1,6 +1,8 @@
 # Architecture
 ## Components
 
+Phase 3.3 adds deterministic Calendar workflows to the same private account surface. Calendar MCP supplies primary event evidence and authenticated-user availability. An optional Gmail handoff reads one message before Calendar lookup. The graph carries completion counts and returns only an owner-visible proposal. See [Calendar setup](CALENDAR_SETUP.md) and [ADR 0023](adr/0023-read-only-calendar-workflows.md).
+
 Phase 3.2 uses Google's hosted Gmail MCP read tools. The same-origin account workflow authenticates through the existing owner and CSRF dependencies, resolves the owner's incremental Workspace grant, and runs the existing LangGraph with deterministic routing and request-local tools. The graph receives completion counts. Email and derived evidence live only in the workflow request and owner response. See [Gmail setup](GMAIL_SETUP.md) and [ADR 0022](adr/0022-read-only-gmail-workflows.md).
 OpsPilot is a monorepo. Phase 1.2 uses Next.js App Router, TypeScript, and Tailwind for the host-run web app. FastAPI on Python 3.12 is a modular monolith. Docker Compose runs the API and PostgreSQL. The browser calls same-origin `/api/health`, and the Next.js server forwards a bounded request to FastAPI's `/health`. PostgreSQL readiness is checked independently.
 

@@ -57,6 +57,8 @@ class WorkspaceStatus(BaseModel):
     calendar: bool = False
     gmail_readonly: bool = False
     gmail_agent_enabled: bool = False
+    calendar_events: bool = False
+    calendar_agent_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +102,7 @@ class WorkspaceService:
             gmail=active and (grant.gmail or grant.gmail_readonly),
             calendar=active and grant.calendar,
             gmail_readonly=active and grant.gmail_readonly,
+            calendar_events=active and grant.calendar_events,
         )
 
     async def start(self, scope: OwnerScope, session_id: UUID, capability: Capability) -> str:
@@ -218,6 +221,7 @@ class WorkspaceService:
             grant.status = "connected"
             grant.gmail, grant.calendar = "gmail" in granted, "calendar" in granted
             grant.gmail_readonly = "gmail_readonly" in granted
+            grant.calendar_events = "calendar_events" in granted
             grant.ciphertext = cipher
             grant.expires_at = utc_now() + timedelta(seconds=tokens.expires_in)
 
@@ -311,6 +315,7 @@ class WorkspaceService:
                 grant.status = "revoking"
                 grant.gmail = grant.calendar = False
                 grant.gmail_readonly = False
+                grant.calendar_events = False
             if current.ciphertext is not None:
                 await self._provider.revoke(self._credentials(current).refresh)
             async with self._fenced(claim) as grant:

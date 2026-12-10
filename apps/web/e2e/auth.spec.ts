@@ -4,6 +4,37 @@ const signInPage = "/sign-in?next=%2Faccount";
 const workspaceURL = "/api/connections/google";
 const testOrigin = "http://127.0.0.1:13132";
 
+test("raises Calendar event consent and opens a local proposal from Gmail", async ({ page }) => {
+  await setFixtureCookie(page, "fixture-gmail", "enabled");
+  await setFixtureCookie(page, "fixture-calendar", "enabled");
+  await signIn(page);
+  const workspace = page.getByRole("region", { name: "Google Workspace" });
+  await page.route("https://accounts.google.com/**", (route) => route.fulfill({
+    status: 303, headers: { location: `${testOrigin}${workspaceURL}/callback?state=workspace-test&code=synthetic` },
+  }));
+  await workspace.getByRole("button", { name: "Grant Gmail read access" }).click();
+  const gmail = page.getByRole("region", { name: "Gmail follow-ups" });
+  await expect(gmail).toBeVisible();
+  await workspace.getByRole("button", { name: "Grant Calendar event read access" }).click();
+  const calendar = page.getByRole("region", { name: "Calendar agent" });
+  await expect(calendar).toBeVisible();
+  await gmail.getByRole("button", { name: "Summarize unread" }).click();
+  await gmail.getByRole("button", { name: "Plan a meeting" }).click();
+  await calendar.getByLabel("Date", { exact: true }).fill("2090-03-08");
+  const path = "/api/v1/calendar/workflows";
+  expect((await page.request.post(path, { data: { action: "day" } })).status()).toBe(403);
+  const received = page.waitForResponse((response) => response.url().endsWith(path));
+  await calendar.getByRole("button", { name: "Draft reply with available times" }).click();
+  const response = await received;
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.text()).not.toContain("synthetic-upstream-only");
+  await expect(calendar.getByLabel("Local proposal")).toHaveValue("Would 11:00 UTC work?");
+  await expect(calendar.getByText("<img src=x> Synthetic agenda", { exact: true })).toBeVisible();
+  await expect(calendar.locator("img")).toHaveCount(0);
+  await workspace.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+  await expect(calendar).toHaveCount(0);
+});
+
 test("upgrades Gmail read access and shows private grounded follow-ups", async ({ page }) => {
   await setFixtureCookie(page, "fixture-gmail", "enabled");
   await signIn(page);

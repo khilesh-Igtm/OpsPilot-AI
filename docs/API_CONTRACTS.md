@@ -1,5 +1,11 @@
 # API contracts
 
+## Calendar workflow API
+
+- `POST /api/connections/google/authorize/calendar_events` starts the incremental upgrade. Workspace status exposes `calendar_events` and `calendar_agent_enabled`. Availability keeps its separate `calendar` flag.
+- `POST /api/v1/calendar/workflows` requires an authenticated session, exact Origin, and the session CSRF proof. Actions are `day`, `week`, `upcoming`, `event`, `availability`, `conflicts`, `slots`, `proposal`, and `email_proposal`. Include an IANA `zone`, a `day` except for `event`, and an event or message `target` as appropriate. Conflict checks take `start` in local HH:MM. `minutes` accepts 15–120. Only Gmail proposals accept `confirm_window`.
+- Results include event summaries, known busy intervals, positively verified candidate slots, conflict or ambiguity status, and a nullable local proposal. Responses are private and use no-store. Scope and provider denials, reconnect, rate limits, unavailable calendars, and invalid local time have sanitized codes. See [Calendar setup](CALENDAR_SETUP.md).
+
 ## Gmail workflow API
 
 - `POST /api/connections/google/authorize/gmail_readonly` initiates incremental consent when Gmail workflows are enabled. Workspace status adds `gmail_readonly` and `gmail_agent_enabled` booleans. Existing Gmail Metadata and Calendar permission fields remain.

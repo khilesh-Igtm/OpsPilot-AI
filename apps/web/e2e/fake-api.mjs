@@ -107,10 +107,13 @@ createServer((request, response) => {
         calendar: capabilities?.has("calendar") ?? false,
         gmail_readonly: capabilities?.has("gmail_readonly") ?? false,
         gmail_agent_enabled: cookies.includes("fixture-gmail=enabled"),
+        calendar_agent_enabled: cookies.includes("fixture-calendar=enabled"),
+        calendar_events: capabilities?.has("calendar_events") ?? false,
       });
     }
     case "/api/connections/google/authorize/gmail":
     case "/api/connections/google/authorize/gmail_readonly":
+    case "/api/connections/google/authorize/calendar_events":
     case "/api/connections/google/authorize/calendar": {
       if (!signedIn) return json(401, { detail: "Sign in required" });
       if (!canMutate) return json(403, { detail: "Forbidden" });
@@ -140,9 +143,22 @@ createServer((request, response) => {
         items: [{
           message_id: "example-one", thread_id: "thread-one", timestamp: "2026-01-01T00:00:00Z",
           subject: "Synthetic proposal", excerpt: "<img src=x onerror=alert(1)> Review the estimate",
-          direction: "outbound", unread: false, important: true, recommendation: "awaiting_reply",
+          direction: cookies.includes("fixture-calendar=enabled") ? "inbound" : "outbound",
+          unread: false, important: true, recommendation: "awaiting_reply",
         }],
         partial: true, draft: null, secret: "synthetic-upstream-only",
+      });
+    case "/api/v1/calendar/workflows":
+      if (!signedIn) return json(401, { detail: "Sign in required" });
+      if (!canMutate) return json(403, { detail: "Forbidden" });
+      if (!workspace.get(proof)?.has("calendar_events")) return json(403, { detail: { code: "insufficient" } });
+      return json(200, {
+        events: [{ id: "one-event", start: "2090-03-08T10:00:00Z", end: "2090-03-08T11:00:00Z",
+          title: "<img src=x> Synthetic agenda", all_day: false, blocks: true, recurring: false,
+          date_start: null, date_end: null }],
+        busy: [], slots: [{ start: "2090-03-08T11:00:00Z", end: "2090-03-08T11:30:00Z" }],
+        partial: false, conflict: null, notice: null, proposal: "Would 11:00 UTC work?",
+        source_message_id: "example-one", secret: "synthetic-upstream-only",
       });
     case "/api/auth/logout":
     case "/api/auth/logout-all":

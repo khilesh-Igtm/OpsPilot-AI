@@ -4,11 +4,13 @@ from contextlib import AsyncExitStack, asynccontextmanager
 import httpx2
 from fastapi import FastAPI
 
+from app.adapters.calendar import GoogleCalendar
 from app.adapters.checkpoint import CheckpointCipher
 from app.adapters.gmail import GoogleGmail
 from app.adapters.google_oidc import GoogleOIDC
 from app.adapters.google_workspace import GoogleWorkspace
 from app.api.auth import router as auth_router
+from app.api.calendar import router as calendar_router
 from app.api.gmail import router as gmail_router
 from app.api.health import router as health_router
 from app.api.llm import router as llm_router
@@ -21,6 +23,7 @@ from app.core.settings import WORKSPACE_CALLBACK_PATH, Settings
 from app.db.database import create_database
 from app.repositories.runs import RunRepository
 from app.repositories.workspace import WorkspaceRepository
+from app.services.calendar import CalendarService
 from app.services.gmail import GmailService
 from app.services.runs import RunService
 from app.services.workspace import WorkspaceCipher, WorkspaceService
@@ -69,13 +72,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if database is not None:
             resources.push_async_callback(database.engine.dispose)
         app.state.gmail = None
-        if workspace is not None and settings.gmail_agent_enabled:
+        app.state.calendar = None
+        if workspace is not None and (
+            settings.gmail_agent_enabled or settings.calendar_agent_enabled
+        ):
             client = await resources.enter_async_context(
                 httpx2.AsyncClient(timeout=2.5, trust_env=False, follow_redirects=False)
             )
-            app.state.gmail = GmailService(
-                GoogleGmail(client), workspace, settings.gmail_follow_up_hours
-            )
+            gmail = GoogleGmail(client) if settings.gmail_agent_enabled else None
+            if gmail is not None:
+                app.state.gmail = GmailService(gmail, workspace, settings.gmail_follow_up_hours)
+            if settings.calendar_agent_enabled:
+                app.state.calendar = CalendarService(GoogleCalendar(client), workspace, gmail)
         app.state.llm = await resources.enter_async_context(configured_llm(settings))
         logger.info("api_started")
         yield
@@ -90,3 +98,4 @@ app.include_router(llm_router)
 app.include_router(runs_router)
 app.include_router(workspace_router)
 app.include_router(gmail_router)
+app.include_router(calendar_router)

@@ -1,51 +1,6 @@
 import { GMAIL, gmailError, gmailResult } from "../../../../account/gmail-contract";
-import { authHeaders, fetchApi } from "../../../../auth/backend";
+import { proxyWorkspaceWorkflow } from "../../../../auth/workspace-workflow";
 
-function error(status: number, code: string | null = null, retryAfter: string | null = null) {
-  const headers = new Headers(authHeaders);
-  if (retryAfter && /^[1-9][0-9]{0,3}$/.test(retryAfter)) headers.set("Retry-After", retryAfter);
-  return Response.json({ status, code }, { status, headers });
-}
-
-export async function POST(request: Request) {
-  try {
-    const input = request.body?.getReader();
-    if (!input) return error(422);
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let size = 0;
-    const deadline = AbortSignal.timeout(2_000);
-    const cancel = () => { void input.cancel().catch(() => undefined); };
-    deadline.addEventListener("abort", cancel, { once: true });
-    try {
-      while (true) {
-        const { done, value } = await input.read();
-        if (deadline.aborted) return error(408);
-        if (done) break;
-        size += value.byteLength;
-        if (size > 1024) {
-          cancel();
-          return error(413);
-        }
-        chunks.push(new Uint8Array(value));
-      }
-    } finally {
-      deadline.removeEventListener("abort", cancel);
-    }
-    const headers = new Headers();
-    for (const name of ["cookie", "origin", "x-csrf-token", "content-type"]) {
-      const value = request.headers.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    const upstream = await fetchApi(GMAIL, { method: "POST", headers, body: new Blob(chunks) });
-    if (upstream.status !== 200) {
-      if (![401, 403, 404, 408, 409, 413, 415, 422, 429, 502, 503, 504].includes(upstream.status)) {
-        return error(503);
-      }
-      return error(upstream.status, gmailError(await upstream.json()), upstream.headers.get("Retry-After"));
-    }
-    const result = gmailResult(await upstream.json());
-    return result ? Response.json(result, { headers: authHeaders }) : error(502);
-  } catch {
-    return error(503);
-  }
+export function POST(request: Request) {
+  return proxyWorkspaceWorkflow(request, GMAIL, gmailResult, gmailError);
 }

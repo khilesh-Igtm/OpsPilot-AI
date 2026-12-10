@@ -9,6 +9,8 @@
 
 ## Configure OpsPilot
 
+Optional agent permissions are documented in [Gmail setup](GMAIL_SETUP.md) and [Calendar setup](CALENDAR_SETUP.md). Calendar workflow consent adds the event-read scope while retaining the separately granted availability scope.
+
 Set `OPSPILOT_WORKSPACE_CLIENT_ID`, `OPSPILOT_WORKSPACE_CLIENT_SECRET`, and `OPSPILOT_WORKSPACE_TOKEN_KEY` in the ignored root `.env` for Compose or the ignored API `.env` for a host-run API. The encryption key is 32 random bytes encoded as 64 hex digits and must differ from the Phase 2 checkpoint key. Share it through the backend secret store across workers. Leaving all three settings blank disables the integration. Google login has its existing independent settings.
 
 ```powershell

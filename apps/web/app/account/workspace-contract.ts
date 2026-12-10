@@ -22,6 +22,8 @@ export function connectionStatus(value: unknown) {
     status: value.status, gmail: value.gmail, calendar: value.calendar,
     gmail_readonly: "gmail_readonly" in value && value.gmail_readonly === true,
     gmail_agent_enabled: "gmail_agent_enabled" in value && value.gmail_agent_enabled === true,
+    calendar_events: "calendar_events" in value && value.calendar_events === true,
+    calendar_agent_enabled: "calendar_agent_enabled" in value && value.calendar_agent_enabled === true,
   };
 }
 

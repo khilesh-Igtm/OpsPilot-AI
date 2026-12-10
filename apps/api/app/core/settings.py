@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     workspace_client_secret: SecretStr = SecretStr("")
     workspace_token_key: SecretStr = SecretStr("")
     gmail_agent_enabled: bool = False
+    calendar_agent_enabled: bool = False
     gmail_follow_up_hours: int = Field(default=72, ge=1, le=720)
     frontend_url: str = "http://127.0.0.1:3000"
     session_ttl_seconds: int = Field(default=604800, ge=60, le=2592000)

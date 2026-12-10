@@ -21,11 +21,12 @@ const failures: Record<string, string> = {
   response_too_large: "This Gmail response exceeded the size limit. Try a narrower search.",
 };
 
-export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect }: {
+export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect, onPlanMeeting }: {
   csrfToken: string;
   signal: AbortSignal;
   onSessionEnded: () => void;
   onReconnect: () => void;
+  onPlanMeeting?: (messageId: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<ReturnType<typeof gmailResult>>(null);
@@ -122,6 +123,8 @@ export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect }: {
                 {notes[item.recommendation] && <p className="mt-2 text-sm font-medium">{notes[item.recommendation]}</p>}
                 <div className="mt-2 flex flex-wrap gap-3 text-sm">
                   <button disabled={busy} type="button" className="underline" onClick={() => void run("message", item.message_id)}>Read message</button>
+                  {onPlanMeeting && item.direction === "inbound" && <button disabled={busy} type="button"
+                    className="underline" onClick={() => onPlanMeeting(item.message_id)}>Plan a meeting</button>}
                   {item.thread_id && (
                     <>
                       <button disabled={busy} type="button" className="underline" onClick={() => void run("thread", item.thread_id ?? undefined)}>Summarize thread</button>
