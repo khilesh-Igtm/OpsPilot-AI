@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { readServerSession } from "../auth/backend";
@@ -15,14 +14,13 @@ export default async function Account({
   if (current.kind === "unauthenticated") redirect(signInPath());
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-12 sm:px-8 sm:py-20">
-      <Link className="text-sm font-semibold text-teal-900 underline" href="/">System status</Link>
-      <h1 className="mt-6 text-4xl font-semibold tracking-tight">Your account</h1>
+    <main id="dashboard" className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8 sm:py-9">
       {current.kind === "authenticated" ? (
         <AccountSession signedIn={query["signed-in"] === "1"}
           workspaceOutcome={typeof query.workspace === "string" ? query.workspace : undefined} />
       ) : (
         <div className="mt-6">
+          <h1 className="text-2xl font-semibold">Your account</h1>
           <p role="alert">{authMessages[current.kind]}</p>
           <a className="mt-3 inline-block font-semibold underline" href={ACCOUNT}>Try again</a>
         </div>

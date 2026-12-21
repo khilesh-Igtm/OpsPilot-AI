@@ -147,6 +147,7 @@ class ToolRunner:
         config: RunnableConfig | None = None,
         before_node: Callable[[], Awaitable[None]] | None = None,
         registry: ToolRegistry | None = None,
+        operations: list[ToolOperation] | None = None,
     ) -> WorkflowCompletion:
         if registry is not None and checkpointer is not None:
             raise ValueError("Request tools cannot be checkpointed")
@@ -159,6 +160,8 @@ class ToolRunner:
             before_node=before_node,
             registry=registry or self._registry,
         )
+        if operations is not None:
+            operations.extend(state["operations"])
         if state["failure"] is not None:
             raise GenerationError(state["failure"])
         if state["status"] != "done" or state["final"] is None:

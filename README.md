@@ -4,6 +4,8 @@
 
 [Calendar Agent setup and dedicated-account verification](docs/CALENDAR_SETUP.md)
 
+[Dashboard, execution history and audit setup](docs/DASHBOARD.md)
+
 [Workspace approvals and dedicated-account smoke test](docs/APPROVALS_SETUP.md)
 
 [Workspace voice commands and microphone smoke test](docs/VOICE_SETUP.md)

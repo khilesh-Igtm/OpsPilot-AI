@@ -101,7 +101,23 @@ export function WorkspacePanel({
     ? notices.get(outcome) : undefined;
   return (
     <>
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8" aria-labelledby="workspace-heading">
+    <section id="assistant" className="dashboard-section" aria-labelledby="assistant-title">
+      <h2 id="assistant-title">Assistant</h2>
+          {!busy && connection?.status === "connected" &&
+            ((connection.gmail_agent_enabled && connection.gmail_readonly) ||
+              (connection.calendar_agent_enabled && connection.calendar_events)) && (
+              <VoicePanel csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
+                onSessionEnded={onSessionEnded}
+                onStageApproval={connection.approvals_enabled ? stage : undefined}
+                writeAccess={{ gmail: connection.gmail_send, calendar: connection.calendar_write }} />
+            )}
+      {!connection && <p className="dashboard-muted">{error ? "Workspace connection status is unavailable." : "Checking assistant access…"}</p>}
+      {connection && !(connection.status === "connected" &&
+        ((connection.gmail_agent_enabled && connection.gmail_readonly) ||
+          (connection.calendar_agent_enabled && connection.calendar_events))) &&
+        <p className="dashboard-muted">Connect Gmail or Calendar read access to use text and voice commands. <a className="underline" href="#workspace-heading">Manage connections</a></p>}
+    </section>
+    <section className="dashboard-section" aria-labelledby="workspace-heading">
       <h2 className="text-xl font-semibold" id="workspace-heading">Google Workspace</h2>
       {notice && <p className="mt-3" role={outcome === "connected" ? "status" : "alert"}>{notice}</p>}
       {error && <p className="mt-3 text-red-700" role="alert">{error}</p>}
@@ -113,6 +129,18 @@ export function WorkspacePanel({
         </button>
       )}
       {connection?.status === "unconfigured" && <p className="mt-3">Workspace connections are unavailable.</p>}
+      {(!connection || connection.status === "unconfigured") && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div id="gmail" className="scroll-mt-5">
+            <h3 className="font-semibold">Gmail</h3>
+            <p className="dashboard-muted">{!connection && !error ? "Checking connection…" : "Gmail workflows are unavailable."}</p>
+          </div>
+          <div id="calendar" className="scroll-mt-5">
+            <h3 className="font-semibold">Calendar</h3>
+            <p className="dashboard-muted">{!connection && !error ? "Checking connection…" : "Calendar workflows are unavailable."}</p>
+          </div>
+        </div>
+      )}
       {connection && connection.status !== "unconfigured" && (
         <>
           {connection.status === "reconnect" && <p className="mt-3">Reconnect to renew Google permissions.</p>}
@@ -144,6 +172,7 @@ export function WorkspacePanel({
                 onClick={() => void mutate("calendar_write")}>Grant owned Calendar write access</button>}
             </div>
           )}
+          <div id="gmail" className="scroll-mt-5">
           {connection.gmail_agent_enabled && (
             connection.gmail_readonly
               ? !busy && <GmailPanel csrfToken={csrfToken} signal={signal} onSessionEnded={onSessionEnded}
@@ -160,6 +189,9 @@ export function WorkspacePanel({
                 </button>
               )
           )}
+          {!connection.gmail_agent_enabled && <p className="mt-4 text-sm text-slate-600">Gmail workflows are unavailable.</p>}
+          </div>
+          <div id="calendar" className="scroll-mt-5">
           {connection.calendar_agent_enabled && (
             connection.calendar_events
               ? !busy && <CalendarPanel key={emailTarget ?? "calendar"} csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
@@ -172,14 +204,8 @@ export function WorkspacePanel({
                 </button>
               )
           )}
-          {!busy && connection.status === "connected" &&
-            ((connection.gmail_agent_enabled && connection.gmail_readonly) ||
-              (connection.calendar_agent_enabled && connection.calendar_events)) && (
-              <VoicePanel csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
-                onSessionEnded={onSessionEnded}
-                onStageApproval={connection.approvals_enabled ? stage : undefined}
-                writeAccess={{ gmail: connection.gmail_send, calendar: connection.calendar_write }} />
-            )}
+          {!connection.calendar_agent_enabled && <p className="mt-4 text-sm text-slate-600">Calendar workflows are unavailable.</p>}
+          </div>
           {connection.status !== "disconnected" && (
             <button className="mt-4 text-sm font-semibold underline disabled:opacity-50" type="button"
               disabled={busy} onClick={() => void mutate()}>
@@ -189,8 +215,10 @@ export function WorkspacePanel({
         </>
       )}
     </section>
+    <div id="approvals" className="mb-5 scroll-mt-5">
     {!busy && <ApprovalPanel csrfToken={csrfToken} signal={signal} email={email}
       onSessionEnded={onSessionEnded} seedDraft={proposal} />}
+    </div>
     </>
   );
 }

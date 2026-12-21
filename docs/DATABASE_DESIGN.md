@@ -1,5 +1,7 @@
 # Database design
 
+Revision `0009_workspace_activity` adds owner-scoped metadata for Gmail and Calendar reads. It stores workflow, outcome, elapsed milliseconds and bounded tool name/status pairs. An owner foreign key cascades on deletion. Time indexes support the seven-day retention window and bounded cleanup. [Dashboard operations](DASHBOARD.md)
+
 ## Implemented in Phase 3.1
 
 Revision `0005_workspace_grants` adds one Workspace grant and at most one pending consent per owner. Grants hold capability flags, access expiry, a fenced claim, and AES-GCM ciphertext. Disconnect keeps a credential-free row so stale callbacks cannot reattach their grant. Consent rows hold a state hash, encrypted PKCE verifier, nonce, initiating session ID, grant version and ten-minute expiry. Owner deletion cascades to both tables, and session deletion cascades to pending consent. Downgrading removes both tables. See [Workspace setup](WORKSPACE_SETUP.md) for remote revocation and retention considerations.

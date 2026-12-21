@@ -258,7 +258,10 @@ export function VoicePanel({ csrfToken, signal, emailTarget, onSessionEnded, onS
       <h3 id="voice-heading" className="text-base font-semibold">Voice commands</h3>
       <p id="voice-help">{voicePrompt} Review the transcript before submitting.</p>
       {speechEnabled && <p>Audio is sent to Google Gemini for transcription when recording stops. Speak a short command and avoid reading private content aloud. Playback uses a generated voice.</p>}
-      {speechEnabled && syntheticOnly && <p><strong>Free Tier development test.</strong> Speak only synthetic test commands. Google may use submitted audio to improve its services.</p>}
+      {speechEnabled && syntheticOnly && <aside aria-label="Development environment"
+        className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+        <strong>Free Tier development test.</strong> Speak only synthetic test commands. Google may use submitted audio to improve its services.
+      </aside>}
       {availability === "loading" && <p role="status">Checking speech availability…</p>}
       {["disabled", "unavailable"].includes(availability) && <p role="status">{speechErrors.disabled}</p>}
       <div className="flex flex-wrap gap-4">

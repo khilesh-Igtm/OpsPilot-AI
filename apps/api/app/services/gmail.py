@@ -19,7 +19,7 @@ from app.schemas.llm import (
 )
 from app.services.auth import utc_now
 from app.services.llm import RequestAdmission
-from app.services.tool_runner import ToolRunner
+from app.services.tool_runner import ToolOperation, ToolRunner
 from app.services.tools import ToolPolicy, ToolRegistry
 
 type Action = Literal["unread", "search", "message", "thread", "follow_ups", "draft"]
@@ -172,7 +172,14 @@ class GmailService:
         )
         self._runner = ToolRunner(ToolRegistry(), max_output_tokens=32)
 
-    async def run(self, scope: OwnerScope, email: str, command: GmailRequest) -> GmailResult:
+    async def run(
+        self,
+        scope: OwnerScope,
+        email: str,
+        command: GmailRequest,
+        *,
+        operations: list[ToolOperation] | None = None,
+    ) -> GmailResult:
         async with self._admission.admission(scope.user_id) as deadline:
 
             async def token(rejected: SecretStr | None) -> SecretStr:
@@ -180,10 +187,15 @@ class GmailService:
                     scope, "gmail_readonly", rejected=rejected
                 )
 
-            return await self._workflow(token, _address(email), command, deadline)
+            return await self._workflow(token, _address(email), command, deadline, operations)
 
     async def _workflow(
-        self, token: AccessToken, mailbox: str, command: GmailRequest, deadline: float
+        self,
+        token: AccessToken,
+        mailbox: str,
+        command: GmailRequest,
+        deadline: float,
+        operations: list[ToolOperation] | None,
     ) -> GmailResult:
         registry = ToolRegistry(timeout_seconds=10)
         result = GmailResult()
@@ -307,7 +319,11 @@ class GmailService:
 
         try:
             await self._runner.run(
-                GenerationRequest(prompt=action), infer, deadline=deadline, registry=registry
+                GenerationRequest(prompt=action),
+                infer,
+                deadline=deadline,
+                registry=registry,
+                operations=operations,
             )
         except GenerationError:
             if failure is not None:

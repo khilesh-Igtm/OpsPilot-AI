@@ -28,7 +28,7 @@ from app.schemas.llm import (
     ToolTurnRequest,
 )
 from app.services.llm import RequestAdmission
-from app.services.tool_runner import ToolRunner
+from app.services.tool_runner import ToolOperation, ToolRunner
 from app.services.tools import ToolPolicy, ToolRegistry
 
 type Action = Literal[
@@ -220,12 +220,24 @@ class CalendarService:
         )
         self._runner = ToolRunner(ToolRegistry(), max_output_tokens=32)
 
-    async def run(self, scope: OwnerScope, email: str, command: CalendarRequest) -> CalendarResult:
+    async def run(
+        self,
+        scope: OwnerScope,
+        email: str,
+        command: CalendarRequest,
+        *,
+        operations: list[ToolOperation] | None = None,
+    ) -> CalendarResult:
         async with self._admission.admission(scope.user_id) as deadline:
-            return await self._workflow(scope, email, command, deadline)
+            return await self._workflow(scope, email, command, deadline, operations)
 
     async def _workflow(
-        self, scope: OwnerScope, email: str, command: CalendarRequest, deadline: float
+        self,
+        scope: OwnerScope,
+        email: str,
+        command: CalendarRequest,
+        deadline: float,
+        operations: list[ToolOperation] | None,
     ) -> CalendarResult:
         try:
             zone = ZoneInfo(command.zone)
@@ -382,6 +394,7 @@ class CalendarService:
                 infer,
                 deadline=deadline,
                 registry=registry,
+                operations=operations,
             )
         except GenerationError:
             if failure is not None:

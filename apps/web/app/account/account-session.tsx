@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { announceSessionChange, requestAuth } from "../auth/client";
@@ -8,6 +9,13 @@ import { authMessages, type Session } from "../auth/session";
 import { useAuthSession } from "../auth/use-auth-session";
 import { SessionPanel } from "./session-panel";
 import { WorkspacePanel } from "./workspace-panel";
+import { DashboardHistory } from "./dashboard-history";
+
+const sections = [
+  ["overview", "Overview"], ["assistant", "Assistant"], ["gmail", "Gmail"],
+  ["calendar", "Calendar"], ["approvals", "Approvals"], ["history", "Execution history"],
+  ["audit", "Audit log"], ["settings", "Settings"],
+] as const;
 
 export function AccountSession({ signedIn, workspaceOutcome }: { signedIn: boolean; workspaceOutcome?: string }) {
   const { state, refresh, pause, privateContent } = useAuthSession();
@@ -114,8 +122,28 @@ function AccountActions({
   }
 
   return (
-    <>
-      <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+    <div className="dashboard-layout">
+      <aside className="dashboard-sidebar">
+        <a href="#overview" className="flex items-center gap-3 text-lg font-bold tracking-tight">
+          <span aria-hidden="true" className="grid size-9 place-items-center rounded-xl bg-teal-300 font-bold text-slate-950">O</span>
+          OpsPilot
+        </a>
+        <nav aria-label="Dashboard" className="dashboard-nav">
+          {sections.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+        </nav>
+        <Link href="/" className="text-sm text-teal-100 underline underline-offset-4">System status</Link>
+      </aside>
+      <div className="min-w-0">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div><p className="text-sm font-semibold text-teal-800">Workspace</p>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Your account</h1></div>
+      </header>
+      <DashboardHistory access={{ signal: sessionSignal, onSessionEnded: onProtectedRequestRejected }}>
+      <WorkspacePanel csrfToken={csrfToken} signal={sessionSignal} email={session.user.email}
+        outcome={workspaceOutcome} onSessionEnded={onProtectedRequestRejected} />
+      </DashboardHistory>
+      <section id="settings" className="dashboard-section" aria-labelledby="settings-title">
+        <h2 id="settings-title">Settings</h2>
         {session.user.display_name && <p className="text-xl font-semibold">{session.user.display_name}</p>}
         <p className="mt-1 break-words text-slate-700">{session.user.email}</p>
         <button
@@ -128,9 +156,6 @@ function AccountActions({
         </button>
         {busy && <p className="mt-3" role="status">Signing out…</p>}
         {error && <p className="mt-3 text-red-700" role="alert">{error}</p>}
-      </section>
-      <WorkspacePanel csrfToken={csrfToken} signal={sessionSignal} email={session.user.email}
-        outcome={workspaceOutcome} onSessionEnded={onProtectedRequestRejected} />
       <SessionPanel
         csrfToken={csrfToken}
         activityIntervalSeconds={activityIntervalSeconds}
@@ -139,6 +164,8 @@ function AccountActions({
         busy={busy}
         mutate={mutate}
       />
-    </>
+      </section>
+      </div>
+    </div>
   );
 }

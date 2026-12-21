@@ -1,6 +1,8 @@
 # Architecture
 ## Components
 
+Phase 3.6 adds the authenticated dashboard. Its same-origin read proxy exposes owner-scoped execution metadata, approval audit events and aggregate counts. Workspace reads now produce short-lived metadata records. Persistent agent runs and approvals use their existing storage and lifecycle. See [dashboard operations](DASHBOARD.md) and [ADR 0026](adr/0026-dashboard-history.md).
+
 Phase 3.5 captures short recordings in the private Workspace page. FastAPI mediates bounded transcription and playback through a gated speech adapter. A reviewed transcript maps to an existing structured Gmail or Calendar command and uses the same authenticated proxy and request-local LangGraph. Fixed playback cues keep Workspace evidence out of synthesis. The Phase 3.4 exact-payload approval path remains the write boundary. See [voice setup](VOICE_SETUP.md) and [ADR 0025](adr/0025-hosted-voice.md).
 
 Phase 3.4 adds an encrypted Workspace approval ledger and a separate LangGraph review interrupt. The backend dispatch fence consumes the approved binding once. General model tools keep their read-only registry. See [approval setup](APPROVALS_SETUP.md) and [ADR 0024](adr/0024-workspace-approval-ledger.md).

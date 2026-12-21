@@ -14,6 +14,7 @@ from app.adapters.google_workspace import GoogleWorkspace
 from app.api.approvals import router as approvals_router
 from app.api.auth import router as auth_router
 from app.api.calendar import router as calendar_router
+from app.api.dashboard import router as dashboard_router
 from app.api.gmail import router as gmail_router
 from app.api.health import router as health_router
 from app.api.llm import router as llm_router
@@ -135,3 +136,4 @@ app.include_router(gmail_router)
 app.include_router(calendar_router)
 app.include_router(approvals_router)
 app.include_router(speech_router)
+app.include_router(dashboard_router)

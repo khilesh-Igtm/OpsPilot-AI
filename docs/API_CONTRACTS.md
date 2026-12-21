@@ -1,5 +1,12 @@
 # API contracts
 
+## Dashboard
+
+- `GET /api/v1/dashboard` returns retained execution counts, pending approval counts, completed counts and up to five recent executions.
+- `GET /api/v1/dashboard/executions` accepts `source`, `status`, `workflow`, `limit` and `offset`. `GET /api/v1/dashboard/audit` accepts `limit` and `offset`. Both lists default to 20 results, cap each page at 50 and return `next_offset` when another page is available. The maximum offset is 5,000.
+- `GET /api/v1/dashboard/executions/{source}/{id}` returns one execution, bounded tool metadata and up to 50 associated events. Supported sources are `workspace`, `agent` and `approval`. Foreign or expired execution IDs return 404.
+- All routes require an authenticated owner and return private, non-cacheable data. An unavailable database returns a sanitized 503. The existing approval API handles all decisions.
+
 ## Workspace voice commands
 
 Voice and typed commands use the existing `POST /api/v1/gmail/workflows` and `POST /api/v1/calendar/workflows` JSON contracts. Only supported structured read or proposal actions are sent. Successful responses may include `Server-Timing: workspace;dur=<milliseconds>`. The same-origin proxy forwards only that numeric metric. Separate speech endpoints use the same-origin proxy. GET `/api/v1/speech/status` returns `{enabled, synthetic_only}` for an authenticated session. POST `/api/v1/speech/transcribe` accepts at most 480,044 bytes of mono 16 kHz PCM WAV and returns `{text}` up to 240 characters. POST `/api/v1/speech/synthesize` accepts only `{cue}` from the approved outcome set and returns bounded `audio/wav`. Both POSTs require exact Origin and session-bound CSRF. Responses use no-store and successful speech calls include a numeric `speech` timing. The voice surface cannot authorize a mutation.

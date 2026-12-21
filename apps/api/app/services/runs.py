@@ -9,9 +9,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.adapters.checkpoint import CheckpointCipher, PostgresCheckpoint, decode_checkpoint
 from app.db.ownership import OwnerScope
 from app.models import WorkflowRun
+from app.repositories.activity import safe_tools
 from app.repositories.runs import STATE_VERSION, RunError, RunMode, RunRepository
 from app.schemas.llm import GenerationRequest, ToolRunResult
 from app.services.llm import LLMService
+from app.services.tool_runner import ToolOperation
 
 
 class RunView(BaseModel):
@@ -65,6 +67,16 @@ class RunService:
 
     async def read(self, scope: OwnerScope, run_id: UUID) -> RunView:
         return self._view(await self._repository.read(scope, run_id))
+
+    async def activity_tools(self, scope: OwnerScope, run_id: UUID) -> list[dict[str, str]]:
+        run = await self._repository.read(scope, run_id)
+        if run.checkpoint_id is None or run.state_version != STATE_VERSION:
+            return []
+        checkpoint, _ = decode_checkpoint(self._cipher, run.payload, run.thread_id.bytes)
+        operations = checkpoint["channel_values"].get("operations")
+        if isinstance(operations, tuple):
+            return safe_tools([op for op in operations if isinstance(op, ToolOperation)])
+        return []
 
     async def resume(
         self,

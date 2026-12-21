@@ -308,6 +308,28 @@ async function signIn(page: Page) {
   await expect(page.getByText("browser@example.test")).toBeVisible();
 }
 
+test("dashboard metrics, filtering, audit details and responsive navigation", async ({ page }, testInfo) => {
+  await setFixtureCookie(page, "fixture-dashboard", "enabled");
+  await signIn(page);
+  const overview = page.getByRole("region", { name: "Overview" });
+  const history = page.getByRole("region", { name: "Execution history" });
+  await expect(overview.getByText("gmail unread", { exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Dashboard", exact: true }).getByRole("link", { name: "Execution history" }).click();
+  await history.getByLabel("Source").selectOption("approval");
+  await expect(history.getByText("No executions match this view.")).toBeVisible();
+  await history.getByLabel("Source").selectOption("workspace");
+  await history.getByRole("button", { name: "gmail unread" }).click();
+  await expect(history.getByText("gmail search · completed")).toBeVisible();
+  const audit = page.getByRole("region", { name: "Audit log" });
+  await expect(audit.getByText("workspace · succeeded")).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("dashboard-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("navigation", { name: "Dashboard", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath("dashboard-mobile.png") });
+});
+
 async function setFixtureCookie(page: Page, name: string, value: string) {
   await page.context().addCookies([{ url: "http://127.0.0.1:13132", name, value, httpOnly: true }]);
 }

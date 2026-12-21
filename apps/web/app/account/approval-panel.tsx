@@ -131,6 +131,8 @@ export function ApprovalPanel({ csrfToken, signal, email, onSessionEnded, seedDr
   onSessionEnded: () => void; seedDraft: { serial: number; draft: Draft } | null;
 }) {
   const [rows, setRows] = useState<Entry[] | null>(null);
+  const [availability, setAvailability] = useState<"loading" | "disabled" | "ready">("loading");
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [form, setForm] = useState(false);
   const [usedSeed, setUsedSeed] = useState(0);
   const [staged, setStaged] = useState<Action[]>([]);
@@ -152,29 +154,26 @@ export function ApprovalPanel({ csrfToken, signal, email, onSessionEnded, seedDr
     return { response, data: await response.json() as unknown };
   }, [csrfToken, onSessionEnded, signal]);
 
-  const reload = useCallback(async (local?: AbortSignal) => {
-    try {
-      const result = await call("", undefined, local);
+  const reload = useCallback((local?: AbortSignal) =>
+    call("", undefined, local).then((result) => {
       if (signal.aborted || local?.aborted) return;
       const fresh = result.response.ok ? approvals(result.data) : null;
-      if (fresh) setRows(fresh);
+      if (fresh) { setRows(fresh); setAvailability("ready"); setFailure(""); }
       else if (result.data && typeof result.data === "object" &&
-        "code" in result.data && result.data.code === "approvals_disabled") setRows(null);
+        "code" in result.data && result.data.code === "approvals_disabled") {
+        setRows(null);
+        setAvailability("disabled");
+      }
       else setFailure("unavailable");
-    } catch {
+    }).catch(() => {
       if (!signal.aborted && !local?.aborted) setFailure("unavailable");
-    }
-  }, [call, signal]);
+    }), [call, signal]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void call("", undefined, controller.signal).then(({ response, data }) => {
-      if (!controller.signal.aborted && !signal.aborted) setRows(response.ok ? approvals(data) : null);
-    }).catch(() => {
-      if (!controller.signal.aborted && !signal.aborted) setFailure("unavailable");
-    });
+    void reload(controller.signal);
     return () => controller.abort();
-  }, [call, signal]);
+  }, [reload]);
 
   async function mutate(path: string, data: object) {
     if (busy || signal.aborted) return;
@@ -208,16 +207,25 @@ export function ApprovalPanel({ csrfToken, signal, email, onSessionEnded, seedDr
     }
   }
 
-  if (rows === null) return null;
+  if (rows === null) return <section className="dashboard-section" aria-labelledby="approval-state-heading">
+    <h2 id="approval-state-heading">Approval inbox</h2>
+    {failure ? <p role="status">Approvals are temporarily unavailable.{" "}
+      <button type="button" className="underline" onClick={() => void reload()}>Retry approvals</button></p> :
+      <p role="status">{availability === "disabled" ? "Approvals are unavailable for this account." : "Loading approvals…"}</p>}
+  </section>;
   const update = (row: Entry, decision: string, action?: Action) => void mutate(
     `/${row.id}/decision`, { decision, digest: row.digest, version: row.version, action, confirm: decision === "approve" },
   );
+  const actionable = (row: Entry) => row.status === "pending" || row.status === "checking";
+  const visibleRows = pendingOnly ? rows.filter(actionable) :
+    [...rows].sort((first, second) => Number(actionable(second)) - Number(actionable(first)));
   return (
     <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6" aria-labelledby="approval-heading">
       <h2 id="approval-heading" className="text-xl font-semibold">Workspace approvals</h2>
       <div className="mt-3 flex flex-wrap gap-4 text-sm">
         <button type="button" className="underline" onClick={() => setForm(!form)}>Prepare proposal</button>
         <button type="button" className="underline" disabled={busy} onClick={() => void reload()}>Refresh approval status</button>
+        <label><input type="checkbox" checked={pendingOnly} onChange={(event) => setPendingOnly(event.target.checked)} /> Pending only</label>
       </div>
       {failure && <p className="mt-3 text-red-700" role="alert">{Object.hasOwn(help, failure) ? help[failure] : "Could not complete the approval request. Refresh before retrying."}</p>}
       {busy && <p role="status">Processing approval…</p>}
@@ -234,8 +242,8 @@ export function ApprovalPanel({ csrfToken, signal, email, onSessionEnded, seedDr
           onClick={() => void mutate("", { actions: staged })}>Submit for review</button>
         <button type="button" className="underline" onClick={() => setStaged([])}>Clear staged proposals</button>
       </div>}
-      {rows.length === 0 && <p className="mt-3 text-sm">No approval records.</p>}
-      {rows.map((row) => <article key={row.id} className="mt-4 rounded border p-4">
+      {visibleRows.length === 0 && <p className="mt-3 text-sm">{pendingOnly ? "No pending approvals." : "No approval records."}</p>}
+      {visibleRows.map((row) => <article key={row.id} className="mt-4 rounded border p-4">
         <h3 className="font-semibold">{labels[row.kind as Kind]} · {row.status}{row.mode === "demo" ? " · Demo" : ""}</h3>
         <p className="text-sm">Version {row.version} · Expires {new Date(row.expires_at).toLocaleString()} · Run {row.run_id}</p>
         {row.reason && <p className="text-sm">Status detail {row.reason.replaceAll("_", " ")}</p>}

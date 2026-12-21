@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.logging import configure_logging
 from app.core.settings import Settings
 from app.db.database import Database, create_database
+from app.repositories.activity import clean_activity
 from app.repositories.approvals import clean_approvals
 from app.repositories.runs import delete_expired_runs
 from app.repositories.session_cleanup import delete_abandoned_flows, delete_stale_sessions
@@ -46,6 +47,7 @@ async def run_cleanup(
                     deleted = await delete_expired_runs(session, now, batch_size)
                 elif approvals:
                     deleted = await clean_approvals(session, now, batch_size)
+                    await clean_activity(session, now, batch_size)
                 else:
                     deleted = await delete_expired_consents(session, now, batch_size)
             if runs:
@@ -73,7 +75,9 @@ def main() -> None:
     mode.add_argument("--runs", action="store_true", help="Clean expired workflow run records.")
     mode.add_argument("--workspace", action="store_true", help="Clean expired Workspace consent.")
     mode.add_argument(
-        "--approvals", action="store_true", help="Expire approvals and purge old audit rows."
+        "--approvals",
+        action="store_true",
+        help="Expire approvals and purge old audit and Workspace activity rows.",
     )
     arguments = parser.parse_args()
     if not 1 <= arguments.batch_size <= MAX_BATCH_SIZE:

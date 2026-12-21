@@ -32,6 +32,30 @@ createServer(async (request, response) => {
   const json = (status, value) => {
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   };
+  if (url.pathname.startsWith("/api/v1/dashboard")) {
+    if (!signedIn) return json(401, {});
+    const enabled = cookies.includes("fixture-dashboard=enabled") && !alternate;
+    const execution = {
+      id: currentId, source: "workspace", workflow: "gmail_unread", status: "succeeded",
+      mode: "live", created_at: dates.created_at, updated_at: dates.created_at, duration_ms: 250,
+    };
+    const event = {
+      id: otherId, execution_id: currentId, source: "workspace",
+      event: "succeeded", created_at: dates.created_at, version: null,
+    };
+    if (url.pathname === "/api/v1/dashboard") return json(200, {
+      retained_executions: enabled ? 1 : 0, pending_approvals: 0,
+      completed: enabled ? 1 : 0, recent: enabled ? [execution] : [],
+    });
+    if (url.pathname === "/api/v1/dashboard/executions") {
+      const source = url.searchParams.get("source");
+      return json(200, { items: enabled && (!source || source === "workspace") ? [execution] : [], next_offset: null });
+    }
+    if (url.pathname === "/api/v1/dashboard/audit") return json(200, { items: enabled ? [event] : [], next_offset: null });
+    return enabled && url.pathname.endsWith(`/workspace/${currentId}`) ? json(200, {
+      execution, failure: null, tools: [{ name: "gmail_search", status: "completed" }], audit: [event],
+    }) : json(404, {});
+  }
   if (url.pathname.startsWith("/api/v1/speech/")) {
     if (!signedIn) return json(401, { detail: "Sign in required" });
     if (url.pathname.endsWith("/status")) return json(200, {
