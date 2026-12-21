@@ -17,8 +17,9 @@ const dates = {
 let otherActive = true;
 const workspace = new Map();
 const consents = new Map();
+const approvalRows = new Map();
 
-createServer((request, response) => {
+createServer(async (request, response) => {
   const url = new URL(request.url, origin);
   const cookies = (request.headers.cookie ?? "").split("; ");
   const alternate = cookies.includes(alternateSession);
@@ -34,6 +35,42 @@ createServer((request, response) => {
   const identityHeaders = ["x-user-id", "x-forwarded-user", "x-role", "authorization"];
   if (url.pathname.startsWith("/api/auth/") && identityHeaders.some((name) => name in request.headers)) {
     return json(400, { detail: "Unexpected identity header" });
+  }
+
+  if (url.pathname.startsWith("/api/v1/approvals")) {
+    if (!signedIn) return json(401, { detail: "Sign in required" });
+    if (!cookies.includes("fixture-approvals=enabled")) return json(503, { detail: { code: "approvals_disabled" } });
+    if (request.method === "GET") return json(200, approvalRows.get(proof) ?? []);
+    if (!canMutate) return json(403, { detail: "Forbidden" });
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const command = JSON.parse(Buffer.concat(chunks).toString());
+    if (url.pathname === "/api/v1/approvals") {
+      const pending = command.actions.map((action, index) => ({
+        id: `00000000-0000-4000-8000-00000000001${index}`, run_id: "00000000-0000-4000-8000-000000000020",
+        kind: action.kind, mode: "demo", status: "pending", version: 1, digest: "a".repeat(64),
+        expires_at: "2090-01-01T00:00:00Z", updated_at: "2089-12-31T23:30:00Z", reason: null,
+        payload: { action, event: null, thread: null }, internal_secret: "synthetic-upstream-only",
+      }));
+      approvalRows.set(proof, pending);
+      return json(200, pending);
+    }
+    const id = url.pathname.split("/").at(-2);
+    const row = approvalRows.get(proof)?.find((item) => item.id === id);
+    if (!row) return json(404, { detail: { code: "not_found" } });
+    if (command.version !== row.version || command.digest !== row.digest) {
+      return json(409, { detail: { code: "approval_changed" } });
+    }
+    if (command.decision === "edit" && row.status === "pending") {
+      row.version += 1;
+      row.digest = "b".repeat(64);
+      row.payload.action = command.action;
+    }
+    if (command.decision === "approve" && command.confirm && row.status === "pending") {
+      row.status = "succeeded";
+      row.payload = null;
+    }
+    return json(200, row);
   }
 
   switch (url.pathname) {

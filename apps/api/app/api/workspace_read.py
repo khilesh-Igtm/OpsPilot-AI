@@ -22,14 +22,16 @@ def read_error(status: int, code: str, retry_after: int = 0) -> HTTPException:
     return HTTPException(status, detail={"code": code}, headers=headers)
 
 
-async def read_command[Model: BaseModel](request: Request, model: type[Model]) -> Model:
+async def read_command[Model: BaseModel](
+    request: Request, model: type[Model], *, limit: int = MAX_BODY_BYTES
+) -> Model:
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         raise read_error(415, "invalid_media_type")
     body = bytearray()
     try:
         async with asyncio.timeout(2):
             async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_BODY_BYTES:
+                if len(body) + len(chunk) > limit:
                     raise read_error(413, "body_too_large")
                 body.extend(chunk)
         return model.model_validate_json(body)

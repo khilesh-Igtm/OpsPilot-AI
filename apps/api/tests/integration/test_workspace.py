@@ -274,6 +274,7 @@ async def test_incremental_consent_permissions_owner_and_replay(
     assert (
         await alice.http.delete(BASE, headers=alice.headers | {"origin": "https://foreign.test"})
     ).status_code == 403
+    provider.scopes |= {SCOPES["gmail_send"], "https://www.googleapis.com/auth/userinfo.email"}
     state = await start(alice, "gmail")
     assert (await callback(bob, state, code="synthetic-code")).endswith("workspace=invalid")
     assert (await callback(alice, state, code="synthetic-code")).endswith("workspace=connected")
@@ -284,6 +285,7 @@ async def test_incremental_consent_permissions_owner_and_replay(
         await service.access_token(scope, "calendar")
     token = await service.access_token(scope, "gmail")
     assert token.get_secret_value() == "synthetic-access"
+    assert (await alice.http.get(BASE)).json()["gmail_send"] is False
     assert (await bob.http.get(BASE)).json()["gmail"] is False
 
     state = await start(alice, "calendar")
@@ -296,6 +298,9 @@ async def test_incremental_consent_permissions_owner_and_replay(
         "gmail_agent_enabled": True,
         "calendar_events": False,
         "calendar_agent_enabled": True,
+        "gmail_send": False,
+        "calendar_write": False,
+        "approvals_enabled": False,
     }
     provider.scopes = frozenset({SCOPES["gmail"], SCOPES["calendar"]})
     provider.refresh_secret = None
@@ -314,6 +319,9 @@ async def test_incremental_consent_permissions_owner_and_replay(
         "gmail_agent_enabled": True,
         "calendar_events": False,
         "calendar_agent_enabled": True,
+        "gmail_send": False,
+        "calendar_write": False,
+        "approvals_enabled": False,
     }
     assert "synthetic-access" not in response.text and "synthetic-refresh" not in response.text
     async with database.sessions() as session:
@@ -447,6 +455,9 @@ async def test_status_rechecks_project_wide_revocation_before_local_expiry(
         "gmail_agent_enabled": True,
         "calendar_events": False,
         "calendar_agent_enabled": True,
+        "gmail_send": False,
+        "calendar_write": False,
+        "approvals_enabled": False,
     }
     assert (await alice.http.get("/api/auth/me")).status_code == 200
     for capability in ("gmail", "calendar"):

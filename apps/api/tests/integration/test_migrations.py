@@ -69,7 +69,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
             assert inspector.has_table("workflow_runs")
             assert inspector.has_table("workspace_grants")
             assert inspector.has_table("workspace_consents")
-            assert users_revision(connection) == "0007_calendar_events"
+            assert users_revision(connection) == "0008_workspace_approvals"
         command.check(migration_config)
 
         command.downgrade(migration_config, "0002_auth_sessions")
@@ -154,7 +154,7 @@ def test_upgrade_downgrade_reupgrade_and_drift(
         command.upgrade(migration_config, "head")
         with engine.connect() as connection:
             assert inspect(connection).has_table("users")
-            assert users_revision(connection) == "0007_calendar_events"
+            assert users_revision(connection) == "0008_workspace_approvals"
         command.check(migration_config)
     finally:
         engine.dispose()

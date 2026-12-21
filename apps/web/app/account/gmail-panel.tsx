@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { GMAIL, gmailResult, type GmailAction } from "./gmail-contract";
+import type { Draft } from "./approval-panel";
 
 const notes: Record<string, string> = {
   reply_needed: "Possible reply needed",
@@ -21,12 +22,13 @@ const failures: Record<string, string> = {
   response_too_large: "This Gmail response exceeded the size limit. Try a narrower search.",
 };
 
-export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect, onPlanMeeting }: {
+export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect, onPlanMeeting, onStageApproval }: {
   csrfToken: string;
   signal: AbortSignal;
   onSessionEnded: () => void;
   onReconnect: () => void;
   onPlanMeeting?: (messageId: string) => void;
+  onStageApproval?: (draft: Draft) => void;
 }) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<ReturnType<typeof gmailResult>>(null);
@@ -138,6 +140,16 @@ export function GmailPanel({ csrfToken, signal, onSessionEnded, onReconnect, onP
           {result.draft && <label className="mt-3 block text-sm">Suggested reply
             <textarea readOnly rows={6} value={result.draft} className="block w-full rounded border border-slate-400 p-2" />
           </label>}
+          {result.draft && onStageApproval && (() => {
+            const source = [...result.items].reverse().find((item) => item.direction === "inbound");
+            if (!source) return null;
+            const draft = result.draft ?? "";
+            return <button type="button" className="mt-2 underline" onClick={() => onStageApproval({
+              kind: "gmail_reply", values: { target: source.message_id,
+                subject: /^re: /i.test(source.subject) ? source.subject : `Re: ${source.subject}`,
+                body: draft.split("\n\n").slice(1).join("\n\n") },
+            })}>Prepare reply for approval</button>;
+          })()}
           {lastAction === "draft" && !result.draft && (
             <p className="mt-3" role="status">A reply suggestion needs a clearly identified latest incoming message.</p>
           )}

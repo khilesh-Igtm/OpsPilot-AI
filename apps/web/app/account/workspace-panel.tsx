@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { authorizationURL, connectionStatus, notices, WORKSPACE } from "./workspace-contract";
 import { GmailPanel } from "./gmail-panel";
 import { CalendarPanel } from "./calendar-panel";
+import { ApprovalPanel, type Draft } from "./approval-panel";
 
 export function WorkspacePanel({
-  csrfToken, signal, outcome, onSessionEnded,
+  csrfToken, signal, email, outcome, onSessionEnded,
 }: {
   csrfToken: string;
   signal: AbortSignal;
+  email: string;
   outcome?: string;
   onSessionEnded: () => void;
 }) {
@@ -17,6 +19,12 @@ export function WorkspacePanel({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [emailTarget, setEmailTarget] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<{ serial: number; draft: Draft } | null>(null);
+
+  function stage(draft: Draft) {
+    setProposal((previous) => ({ serial: (previous?.serial ?? 0) + 1, draft }));
+    requestAnimationFrame(() => document.getElementById("approval-heading")?.scrollIntoView());
+  }
 
   const request = useCallback(async (path = "", method = "GET", local?: AbortSignal) => {
     const timeLimit = AbortSignal.timeout(16_000);
@@ -56,7 +64,7 @@ export function WorkspacePanel({
     return () => local.abort();
   }, [readConnection, showConnection]);
 
-  async function mutate(capability?: "gmail" | "calendar" | "gmail_readonly" | "calendar_events") {
+  async function mutate(capability?: "gmail" | "calendar" | "gmail_readonly" | "calendar_events" | "gmail_send" | "calendar_write") {
     if (busy || signal.aborted) return;
     setBusy(true);
     setEmailTarget(null);
@@ -91,6 +99,7 @@ export function WorkspacePanel({
   const notice = outcome && (outcome !== "connected" || connection?.status === "connected")
     ? notices.get(outcome) : undefined;
   return (
+    <>
     <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8" aria-labelledby="workspace-heading">
       <h2 className="text-xl font-semibold" id="workspace-heading">Google Workspace</h2>
       {notice && <p className="mt-3" role={outcome === "connected" ? "status" : "alert"}>{notice}</p>}
@@ -126,10 +135,19 @@ export function WorkspacePanel({
               );
             })}
           </ul>
+          {connection.approvals_enabled && connection.status !== "revoking" && (
+            <div className="mt-3 flex flex-wrap gap-3 text-sm">
+              {!connection.gmail_send && <button disabled={busy} className="underline" type="button"
+                onClick={() => void mutate("gmail_send")}>Grant Gmail send access</button>}
+              {!connection.calendar_write && <button disabled={busy} className="underline" type="button"
+                onClick={() => void mutate("calendar_write")}>Grant owned Calendar write access</button>}
+            </div>
+          )}
           {connection.gmail_agent_enabled && (
             connection.gmail_readonly
               ? !busy && <GmailPanel csrfToken={csrfToken} signal={signal} onSessionEnded={onSessionEnded}
                 onReconnect={() => void mutate("gmail_readonly")}
+                onStageApproval={connection.gmail_send && connection.approvals_enabled ? stage : undefined}
                 onPlanMeeting={connection.calendar_events && connection.calendar_agent_enabled ? (id) => {
                   setEmailTarget(id);
                   document.getElementById("calendar-heading")?.focus();
@@ -144,6 +162,7 @@ export function WorkspacePanel({
           {connection.calendar_agent_enabled && (
             connection.calendar_events
               ? !busy && <CalendarPanel key={emailTarget ?? "calendar"} csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
+                onStageApproval={connection.approvals_enabled && (connection.calendar_write || connection.gmail_send) ? stage : undefined}
                 onSessionEnded={onSessionEnded} onReconnect={() => void mutate("calendar_events")} />
               : connection.status !== "revoking" && (
                 <button className="mt-4 block text-sm font-semibold underline disabled:opacity-50"
@@ -161,5 +180,8 @@ export function WorkspacePanel({
         </>
       )}
     </section>
+    {!busy && <ApprovalPanel csrfToken={csrfToken} signal={signal} email={email}
+      onSessionEnded={onSessionEnded} seedDraft={proposal} />}
+    </>
   );
 }

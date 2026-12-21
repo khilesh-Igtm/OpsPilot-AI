@@ -10,6 +10,7 @@ from app.adapters.google_workspace import Capability, WorkspaceError
 from app.api.auth import redirect
 from app.api.authentication import PRIVATE, current_user, settings_for
 from app.api.authorization import CurrentOwner, OwnerMutation, current_owner
+from app.services.approvals import live_allowed
 from app.services.auth import valid_token
 from app.services.workspace import WorkspaceService, WorkspaceStatus
 
@@ -20,12 +21,22 @@ class AuthorizeURL(BaseModel):
     url: str
 
 
-def capability_enabled(request: Request, capability: str) -> bool:
+def capability_enabled(request: Request, capability: str, email: str) -> bool:
     settings = settings_for(request)
     if capability == "gmail_readonly":
         return settings.gmail_agent_enabled
     if capability == "calendar_events":
         return settings.calendar_agent_enabled
+    if capability in {"gmail_send", "calendar_write"}:
+        return (
+            settings.approvals_enabled
+            and settings.auth_local_development
+            and not settings.demo_mode
+            and settings.checkpoint_key is not None
+            and live_allowed(
+                email, settings.approvals_live_email, settings.approvals_live_recipient
+            )
+        )
     return True
 
 
@@ -48,6 +59,9 @@ async def status(request: Request, response: Response, owner: CurrentOwner) -> W
         connection = await service.status(owner.scope)
         connection.gmail_agent_enabled = settings_for(request).gmail_agent_enabled
         connection.calendar_agent_enabled = settings_for(request).calendar_agent_enabled
+        connection.approvals_enabled = capability_enabled(
+            request, "gmail_send", owner.principal.user.email
+        )
         return connection
     except WorkspaceError as error:
         raise failure(error.code) from None
@@ -63,7 +77,7 @@ async def authorize(
     owner: OwnerMutation,
 ) -> AuthorizeURL:
     service = workspace(request)
-    if service is None or not capability_enabled(request, capability):
+    if service is None or not capability_enabled(request, capability, owner.principal.user.email):
         raise failure("unavailable")
     try:
         url = await service.start(owner.scope, owner.principal.session.id, capability)
@@ -94,7 +108,7 @@ async def callback(request: Request) -> RedirectResponse:
         owner = current_owner(await current_user(request))
         flow = await service.consume(owner.scope, owner.principal.session.id, state)
         code, denied = query.get("code", ""), query.get("error")
-        if not capability_enabled(request, flow.capability):
+        if not capability_enabled(request, flow.capability, owner.principal.user.email):
             outcome = "unavailable"
         elif denied == "access_denied" and not code:
             outcome = "denied"

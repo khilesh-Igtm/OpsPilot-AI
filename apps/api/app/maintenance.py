@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.logging import configure_logging
 from app.core.settings import Settings
 from app.db.database import Database, create_database
+from app.repositories.approvals import clean_approvals
 from app.repositories.runs import delete_expired_runs
 from app.repositories.session_cleanup import delete_abandoned_flows, delete_stale_sessions
 from app.repositories.workspace import delete_expired_consents
@@ -28,7 +29,9 @@ async def cleanup(
     return sessions, flows
 
 
-async def run_cleanup(batch_size: int, *, runs: bool = False, workspace: bool = False) -> None:
+async def run_cleanup(
+    batch_size: int, *, runs: bool = False, workspace: bool = False, approvals: bool = False
+) -> None:
     settings = Settings()
     logger = configure_logging(settings.log_level)
     database = create_database(settings)
@@ -36,15 +39,19 @@ async def run_cleanup(batch_size: int, *, runs: bool = False, workspace: bool = 
         raise SystemExit("Session cleanup requires a configured database.")
 
     try:
-        if runs or workspace:
+        if runs or workspace or approvals:
             async with asyncio.timeout(30), database.sessions.begin() as session:
                 now = datetime.now(UTC)
                 if runs:
                     deleted = await delete_expired_runs(session, now, batch_size)
+                elif approvals:
+                    deleted = await clean_approvals(session, now, batch_size)
                 else:
                     deleted = await delete_expired_consents(session, now, batch_size)
             if runs:
                 logger.info("run_cleanup", extra={"runs_deleted": deleted})
+            elif approvals:
+                logger.info("approval_cleanup")
             else:
                 logger.info("workspace_consent_cleanup", extra={"consents_deleted": deleted})
             return
@@ -65,12 +72,20 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--runs", action="store_true", help="Clean expired workflow run records.")
     mode.add_argument("--workspace", action="store_true", help="Clean expired Workspace consent.")
+    mode.add_argument(
+        "--approvals", action="store_true", help="Expire approvals and purge old audit rows."
+    )
     arguments = parser.parse_args()
     if not 1 <= arguments.batch_size <= MAX_BATCH_SIZE:
         parser.error("batch size must be between 1 and 1000")
     try:
         asyncio.run(
-            run_cleanup(arguments.batch_size, runs=arguments.runs, workspace=arguments.workspace)
+            run_cleanup(
+                arguments.batch_size,
+                runs=arguments.runs,
+                workspace=arguments.workspace,
+                approvals=arguments.approvals,
+            )
         )
     except (SQLAlchemyError, TimeoutError, ValidationError):
         raise SystemExit("Cleanup failed. Check database readiness and configuration.") from None

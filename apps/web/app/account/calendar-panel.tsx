@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { CALENDAR, calendarResult, type CalendarAction } from "./calendar-contract";
+import type { Draft } from "./approval-panel";
 
 const errors: Record<string, string> = {
   insufficient: "Grant Calendar event read access through Google Workspace.",
@@ -23,12 +24,13 @@ const actions: ReadonlyArray<[CalendarAction, string]> = [
   ["slots", "Find meeting slots"], ["proposal", "Draft meeting proposal"],
 ];
 
-export function CalendarPanel({ csrfToken, signal, emailTarget, onReconnect, onSessionEnded }: {
+export function CalendarPanel({ csrfToken, signal, emailTarget, onReconnect, onSessionEnded, onStageApproval }: {
   csrfToken: string;
   signal: AbortSignal;
   emailTarget: string | null;
   onReconnect: () => void;
   onSessionEnded: () => void;
+  onStageApproval?: (draft: Draft) => void;
 }) {
   const [day, setDay] = useState("");
   const [zone, setZone] = useState("UTC");
@@ -121,11 +123,27 @@ export function CalendarPanel({ csrfToken, signal, emailTarget, onReconnect, onS
             <strong>{item.title || "(Untitled event)"}</strong>
             <p>{item.all_day ? `All day · ${item.date_start} to ${item.date_end} (exclusive)` : `${item.start} to ${item.end}`}</p>
             <button type="button" className="underline" onClick={() => void run("event", item.id)}>View event</button>
+            {onStageApproval && !item.all_day && !item.recurring && <>
+              <button className="ml-3 underline" type="button" onClick={() => onStageApproval({
+                kind: "calendar_update", values: { target: item.id, title: item.title, start: item.start, end: item.end, zone },
+              })}>Prepare event update</button>
+              <button className="ml-3 underline" type="button" onClick={() => onStageApproval({
+                kind: "calendar_cancel", values: { target: item.id },
+              })}>Prepare cancellation</button>
+            </>}
           </li>
         ))}</ul>
         {result.busy.length > 0 && <div><strong>Known busy times</strong><ul>{result.busy.map((item) => <li key={item.start}>{item.start} to {item.end}</li>)}</ul></div>}
         {result.slots.length > 0 && <div><strong>Suggested times on your calendar</strong><ul>{result.slots.map((item) => <li key={item.start}>{item.start} to {item.end}</li>)}</ul></div>}
         {result.proposal && <label className="block">Local proposal<textarea className="block w-full rounded border p-2" key={result.proposal} defaultValue={result.proposal} rows={4} /></label>}
+        {onStageApproval && result.slots[0] && <button type="button" className="underline"
+          onClick={() => onStageApproval({ kind: "calendar_create", values: { start: result.slots[0].start, end: result.slots[0].end, zone } })}>
+          Prepare invitation for approval
+        </button>}
+        {onStageApproval && result.source_message_id && result.proposal && <button type="button" className="ml-3 underline"
+          onClick={() => onStageApproval({ kind: "gmail_reply", values: { target: result.source_message_id ?? "", body: result.proposal ?? "" } })}>
+          Prepare Gmail reply for approval
+        </button>}
       </div>}
     </section>
   );

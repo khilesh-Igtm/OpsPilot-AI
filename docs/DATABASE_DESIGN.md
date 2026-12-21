@@ -71,3 +71,6 @@ Individual users own sessions, connections and conversations. Conversations own 
 Index foreign keys and run status/lease. Scope run-request idempotency keys to the owner and execution idempotency keys to the run as appropriate. Require the current claim token on state updates and dispatch decisions. Consume approval and record dispatch intent atomically. Keep approved payload fields immutable and encrypt short-lived payloads. A new version creates a new proposal and approval.
 
 Track provider data provenance so deletion can reach the primary store, payloads, checkpoints, derived history, events and caches. Define how backups expire and how deletion is reapplied before restoring data to service. Store minimal audit metadata subject to the applicable policy. Keep orchestration checkpoints separate if LangGraph is selected. Phase 1.2 provisions an empty application database.
+## Workspace approval ledger
+
+Migration 0008 adds owner-scoped Workspace approvals and dependent sanitized audit events. The owner and generated run group at most one action per service. Each approval has a revision, payload digest, grant version, expiry, and execution lease. Encrypted preview and interrupt data use separate authenticated contexts. User deletion cascades to approvals and audit rows. See [the approval state machine](APPROVALS_SETUP.md#request-flow-and-state-machine).

@@ -4,11 +4,13 @@ from contextlib import AsyncExitStack, asynccontextmanager
 import httpx2
 from fastapi import FastAPI
 
+from app.adapters.approval_google import GoogleApprovalProvider
 from app.adapters.calendar import GoogleCalendar
 from app.adapters.checkpoint import CheckpointCipher
 from app.adapters.gmail import GoogleGmail
 from app.adapters.google_oidc import GoogleOIDC
 from app.adapters.google_workspace import GoogleWorkspace
+from app.api.approvals import router as approvals_router
 from app.api.auth import router as auth_router
 from app.api.calendar import router as calendar_router
 from app.api.gmail import router as gmail_router
@@ -21,8 +23,10 @@ from app.core.llm import configured_llm
 from app.core.logging import configure_logging
 from app.core.settings import WORKSPACE_CALLBACK_PATH, Settings
 from app.db.database import create_database
+from app.repositories.approvals import ApprovalRepository
 from app.repositories.runs import RunRepository
 from app.repositories.workspace import WorkspaceRepository
+from app.services.approvals import ApprovalService
 from app.services.calendar import CalendarService
 from app.services.gmail import GmailService
 from app.services.runs import RunService
@@ -73,6 +77,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             resources.push_async_callback(database.engine.dispose)
         app.state.gmail = None
         app.state.calendar = None
+        app.state.approvals = None
+        if (
+            database is not None
+            and settings.approvals_enabled
+            and settings.checkpoint_key is not None
+            and (settings.demo_mode or settings.auth_local_development)
+        ):
+            write_client = await resources.enter_async_context(
+                httpx2.AsyncClient(timeout=3, trust_env=False, follow_redirects=False)
+            )
+            app.state.approvals = ApprovalService(
+                ApprovalRepository(database),
+                CheckpointCipher(bytes.fromhex(settings.checkpoint_key.get_secret_value())),
+                workspace,
+                GoogleApprovalProvider(write_client),
+                demo=settings.demo_mode,
+                live_email=settings.approvals_live_email,
+                live_recipient=settings.approvals_live_recipient,
+            )
         if workspace is not None and (
             settings.gmail_agent_enabled or settings.calendar_agent_enabled
         ):
@@ -99,3 +122,4 @@ app.include_router(runs_router)
 app.include_router(workspace_router)
 app.include_router(gmail_router)
 app.include_router(calendar_router)
+app.include_router(approvals_router)

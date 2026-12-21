@@ -13,6 +13,7 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.types import Interrupt
 
 from app.repositories.runs import BOUNDARY_LEASE, MAX_RUN_BYTES, RunClaim, RunError, RunRepository
 from app.schemas.llm import (
@@ -36,6 +37,7 @@ SERDE = JsonPlusSerializer(
         FailureCode,
         FinishReason,
         GenerationRequest,
+        Interrupt,
         KnownUsage,
         TokenUsage,
         ToolCall,

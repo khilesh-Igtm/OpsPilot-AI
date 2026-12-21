@@ -4,6 +4,34 @@ const signInPage = "/sign-in?next=%2Faccount";
 const workspaceURL = "/api/connections/google";
 const testOrigin = "http://127.0.0.1:13132";
 
+test("reviews the exact approval version before an explicit demo decision", async ({ page }) => {
+  await setFixtureCookie(page, "fixture-approvals", "enabled");
+  await signIn(page);
+  const panel = page.getByRole("region", { name: "Workspace approvals" });
+  await panel.getByRole("button", { name: "Prepare proposal" }).click();
+  await panel.getByLabel("To (comma-separated)").fill("recipient@example.test");
+  await panel.getByLabel("Subject").fill("Synthetic subject");
+  await panel.getByLabel("Message body").fill("<img src=x> original");
+  await panel.getByRole("button", { name: "Stage proposal" }).click();
+  const submitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/approvals") && response.request().method() === "POST");
+  await panel.getByRole("button", { name: "Submit for review" }).click();
+  const response = await submitted;
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.text()).not.toContain("synthetic-upstream-only");
+  await expect(panel.getByText("<img src=x> original", { exact: true })).toBeVisible();
+  await expect(panel.locator("img")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Approve and execute" })).toBeDisabled();
+  await panel.getByRole("button", { name: "Edit", exact: true }).click();
+  await panel.getByLabel("Message body").fill("Revised body");
+  await panel.getByRole("button", { name: "Save edit for review" }).click();
+  await expect(panel.getByText(/Version 2/)).toBeVisible();
+  await expect(panel.getByText("Revised body")).toBeVisible();
+  await panel.getByLabel("I approve this exact version").check();
+  await panel.getByRole("button", { name: "Approve and execute" }).click();
+  await expect(panel.getByRole("heading", { name: "Send email · succeeded · Demo" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Approve and execute" })).toHaveCount(0);
+});
+
 test("raises Calendar event consent and opens a local proposal from Gmail", async ({ page }) => {
   await setFixtureCookie(page, "fixture-gmail", "enabled");
   await setFixtureCookie(page, "fixture-calendar", "enabled");

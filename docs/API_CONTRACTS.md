@@ -1,5 +1,11 @@
 # API contracts
 
+## Workspace approvals
+
+- GET /api/v1/approvals lists the caller’s cards. POST /api/v1/approvals accepts one typed Gmail action, one typed Calendar action, or one of each. Each action receives independent approval within the same server-generated run.
+- POST /api/v1/approvals/{approval_id}/decision accepts approve, edit, reject or reconcile with the reviewed version and digest. Approve requires confirm=true. Edit accepts a replacement action of the original kind. All routes authenticate and return no-store. POST requires exact Origin and CSRF.
+- Workspace incremental consent adds gmail_send and calendar_write behind the dedicated live test gate. [Approval data and outcomes](APPROVALS_SETUP.md)
+
 ## Calendar workflow API
 
 - `POST /api/connections/google/authorize/calendar_events` starts the incremental upgrade. Workspace status exposes `calendar_events` and `calendar_agent_enabled`. Availability keeps its separate `calendar` flag.

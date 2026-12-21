@@ -129,7 +129,7 @@ function AccountActions({
         {busy && <p className="mt-3" role="status">Signing out…</p>}
         {error && <p className="mt-3 text-red-700" role="alert">{error}</p>}
       </section>
-      <WorkspacePanel csrfToken={csrfToken} signal={sessionSignal}
+      <WorkspacePanel csrfToken={csrfToken} signal={sessionSignal} email={session.user.email}
         outcome={workspaceOutcome} onSessionEnded={onProtectedRequestRejected} />
       <SessionPanel
         csrfToken={csrfToken}

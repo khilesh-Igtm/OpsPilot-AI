@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     workspace_token_key: SecretStr = SecretStr("")
     gmail_agent_enabled: bool = False
     calendar_agent_enabled: bool = False
+    approvals_enabled: bool = False
+    approvals_live_email: str = Field(default="", max_length=254)
+    approvals_live_recipient: str = Field(default="", max_length=254)
     gmail_follow_up_hours: int = Field(default=72, ge=1, le=720)
     frontend_url: str = "http://127.0.0.1:3000"
     session_ttl_seconds: int = Field(default=604800, ge=60, le=2592000)

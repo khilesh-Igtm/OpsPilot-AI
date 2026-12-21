@@ -14,7 +14,6 @@ from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.google_workspace import (
-    IDENTITY_SCOPES,
     SCOPES,
     Capability,
     TokenSet,
@@ -23,6 +22,7 @@ from app.adapters.google_workspace import (
 )
 from app.db.ownership import OwnerScope
 from app.models import WorkspaceConsent, WorkspaceGrant
+from app.repositories.approvals import redact_disconnected
 from app.repositories.workspace import WorkspaceRepository
 from app.services.auth import token_hash, utc_now
 
@@ -59,6 +59,9 @@ class WorkspaceStatus(BaseModel):
     gmail_agent_enabled: bool = False
     calendar_events: bool = False
     calendar_agent_enabled: bool = False
+    gmail_send: bool = False
+    calendar_write: bool = False
+    approvals_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +106,8 @@ class WorkspaceService:
             calendar=active and grant.calendar,
             gmail_readonly=active and grant.gmail_readonly,
             calendar_events=active and grant.calendar_events,
+            gmail_send=active and grant.gmail_send,
+            calendar_write=active and grant.calendar_write,
         )
 
     async def start(self, scope: OwnerScope, session_id: UUID, capability: Capability) -> str:
@@ -177,20 +182,21 @@ class WorkspaceService:
         if tokens.scopes is None:
             return required
         actual = {name for name, uri in SCOPES.items() if uri in tokens.scopes}
-        accepted_uris = {SCOPES[name] for name in actual}
         # Google may omit the redundant metadata scope from an incremental grant.
         if "gmail_readonly" in actual:
             if "gmail" in permitted:
                 actual.add("gmail")
             else:
                 actual.discard("gmail")
-        if not required <= actual <= permitted or tokens.scopes - accepted_uris - IDENTITY_SCOPES:
+        if not required <= actual:
             raise WorkspaceError("insufficient")
-        return actual
+        # Incremental Google consent can return previously granted OAuth scopes.
+        # Only expose capabilities requested by this application for this account.
+        return actual & permitted
 
     @asynccontextmanager
-    async def _fenced(self, claim: Claim) -> AsyncIterator[WorkspaceGrant]:
-        async with self._repo.locked(claim.scope) as (_, grant, now):
+    async def _fenced(self, claim: Claim, *, redact: bool = False) -> AsyncIterator[WorkspaceGrant]:
+        async with self._repo.locked(claim.scope) as (session, grant, now):
             if (
                 grant is None
                 or grant.claim != claim.token
@@ -199,6 +205,8 @@ class WorkspaceService:
             ):
                 raise WorkspaceError("busy")
             yield grant
+            if redact:
+                await redact_disconnected(session, claim.scope, now)
 
     async def _save(
         self,
@@ -222,6 +230,8 @@ class WorkspaceService:
             grant.gmail, grant.calendar = "gmail" in granted, "calendar" in granted
             grant.gmail_readonly = "gmail_readonly" in granted
             grant.calendar_events = "calendar_events" in granted
+            grant.gmail_send = "gmail_send" in granted
+            grant.calendar_write = "calendar_write" in granted
             grant.ciphertext = cipher
             grant.expires_at = utc_now() + timedelta(seconds=tokens.expires_in)
 
@@ -285,7 +295,7 @@ class WorkspaceService:
                 self._granted(fresh, allowed, allowed)
             except WorkspaceError as error:
                 if error.code in {"reconnect", "insufficient"}:
-                    async with self._fenced(claim) as revoked:
+                    async with self._fenced(claim, redact=True) as revoked:
                         revoked.status = "reconnect"
                         if error.code == "reconnect":
                             revoked.ciphertext = None
@@ -310,12 +320,13 @@ class WorkspaceService:
             if grant is None:
                 return
         async with self._claim(scope) as (claim, current):
-            async with self._fenced(claim) as grant:
+            async with self._fenced(claim, redact=True) as grant:
                 grant.version += 1
                 grant.status = "revoking"
                 grant.gmail = grant.calendar = False
                 grant.gmail_readonly = False
                 grant.calendar_events = False
+                grant.gmail_send = grant.calendar_write = False
             if current.ciphertext is not None:
                 await self._provider.revoke(self._credentials(current).refresh)
             async with self._fenced(claim) as grant:

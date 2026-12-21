@@ -11,6 +11,7 @@ export async function proxyWorkspaceWorkflow(
   path: `/api/${string}`,
   validateResult: (value: unknown) => unknown,
   validateError: (value: unknown) => string | null,
+  limit = 1024,
 ) {
   try {
     const input = request.body?.getReader();
@@ -26,7 +27,7 @@ export async function proxyWorkspaceWorkflow(
         if (deadline.aborted) return error(408);
         if (done) break;
         size += value.byteLength;
-        if (size > 1024) {
+        if (size > limit) {
           cancel();
           return error(413);
         }

@@ -1,6 +1,8 @@
 # Architecture
 ## Components
 
+Phase 3.4 adds an encrypted Workspace approval ledger and a separate LangGraph review interrupt. The backend dispatch fence consumes the approved binding once. General model tools keep their read-only registry. See [approval setup](APPROVALS_SETUP.md) and [ADR 0024](adr/0024-workspace-approval-ledger.md).
+
 Phase 3.3 adds deterministic Calendar workflows to the same private account surface. Calendar MCP supplies primary event evidence and authenticated-user availability. An optional Gmail handoff reads one message before Calendar lookup. The graph carries completion counts and returns only an owner-visible proposal. See [Calendar setup](CALENDAR_SETUP.md) and [ADR 0023](adr/0023-read-only-calendar-workflows.md).
 
 Phase 3.2 uses Google's hosted Gmail MCP read tools. The same-origin account workflow authenticates through the existing owner and CSRF dependencies, resolves the owner's incremental Workspace grant, and runs the existing LangGraph with deterministic routing and request-local tools. The graph receives completion counts. Email and derived evidence live only in the workflow request and owner response. See [Gmail setup](GMAIL_SETUP.md) and [ADR 0022](adr/0022-read-only-gmail-workflows.md).
