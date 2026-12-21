@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from re import fullmatch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx2
@@ -211,6 +212,7 @@ async def test_calendar_upgrade_preserves_existing_grants_and_enforces_owner(
     assert (await bob.http.post(CALENDAR, json=command, headers=bob.headers)).status_code == 409
     response = await alice.http.post(CALENDAR, json=command, headers=alice.headers)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert fullmatch(r"workspace;dur=\d+\.\d", response.headers["server-timing"])
     assert response.json()["events"][0]["id"] == "test-event"
     assert "synthetic-renewed" not in response.text
     await service.disconnect(OwnerScope(alice.user_id))
@@ -257,6 +259,7 @@ async def test_readonly_upgrade_preserves_calendar_and_scopes_gmail_to_owner(
     assert provider.gmail_reads == 0
     response = await alice.http.post(GMAIL, json=command, headers=alice.headers)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert fullmatch(r"workspace;dur=\d+\.\d", response.headers["server-timing"])
     assert response.json()["items"][0]["excerpt"] == "Synthetic mailbox evidence"
     assert "synthetic-renewed" not in response.text
     assert provider.gmail_reads == 1

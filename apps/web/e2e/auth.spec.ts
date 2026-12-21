@@ -1,8 +1,213 @@
-import { expect, test, type Page } from "@playwright/test";
+import { chromium, expect, test, type Page } from "@playwright/test";
 
 const signInPage = "/sign-in?next=%2Faccount";
 const workspaceURL = "/api/connections/google";
 const testOrigin = "http://127.0.0.1:13132";
+
+async function connectVoiceWorkspace(page: Page) {
+  await setFixtureCookie(page, "fixture-gmail", "enabled");
+  await setFixtureCookie(page, "fixture-calendar", "enabled");
+  await setFixtureCookie(page, "fixture-approvals", "enabled");
+  await page.route("https://accounts.google.com/**", (route) => route.fulfill({
+    status: 303, headers: { location: `${testOrigin}${workspaceURL}/callback?state=workspace-test&code=synthetic` },
+  }));
+  await signIn(page);
+  const grantGmail = page.getByRole("button", { name: "Grant Gmail read access" });
+  const disconnect = page.getByRole("button", { name: "Disconnect Google Workspace" });
+  await expect(grantGmail.or(disconnect).first()).toBeVisible();
+  if (await disconnect.isVisible()) {
+    await disconnect.click();
+    await expect(disconnect).toHaveCount(0);
+  }
+  await grantGmail.click();
+  await page.getByRole("button", { name: "Connect Calendar availability" }).click();
+  await page.getByRole("button", { name: "Grant Calendar event read access" }).click();
+  await page.getByRole("button", { name: "Grant Gmail send access" }).click();
+  return page.getByRole("region", { name: "Voice commands" });
+}
+
+async function mockSpeech(page: Page, mode: "success" | "denied" | "silence" | "unsupported" | "timeout" | "provider") {
+  if (["silence", "provider"].includes(mode)) await setFixtureCookie(page, "fixture-speech", mode);
+  await page.addInitScript((mode) => {
+    if (mode === "unsupported") {
+      Object.defineProperty(window, "MediaRecorder", { value: undefined });
+      return;
+    }
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => {
+      if (mode === "denied") throw new DOMException("Denied", "NotAllowedError");
+      if (mode === "timeout") return new Promise(() => undefined);
+      return { getTracks: () => [{ stop: () => { document.body.dataset.microphoneAborted = "yes"; } }] };
+    } });
+    class MockRecorder {
+      state = "inactive";
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        const wav = new DataView(new ArrayBuffer(6444));
+        for (const [offset, tag] of [[0, "RIFF"], [8, "WAVE"], [12, "fmt "], [36, "data"]] as const) {
+          [...tag].forEach((letter, index) => wav.setUint8(offset + index, letter.charCodeAt(0)));
+        }
+        wav.setUint32(4, 6436, true);
+        wav.setUint32(16, 16, true);
+        wav.setUint16(20, 1, true);
+        wav.setUint16(22, 1, true);
+        wav.setUint32(24, 16000, true);
+        wav.setUint32(28, 32000, true);
+        wav.setUint16(32, 2, true);
+        wav.setUint16(34, 16, true);
+        wav.setUint32(40, 6400, true);
+        for (let i = 44; i < wav.byteLength; i += 2) wav.setInt16(i, 500, true);
+        this.ondataavailable?.({ data: new Blob([wav], { type: "audio/wav" }) });
+        this.onstop?.();
+      }
+    }
+    Object.defineProperty(window, "MediaRecorder", { value: MockRecorder });
+  }, mode);
+}
+
+test("voice reviews editable speech and uses the existing read and approval routes", async ({ page }) => {
+  await mockSpeech(page, "success");
+  const panel = await connectVoiceWorkspace(page);
+  const calls: string[] = [];
+  let synthesisCalls = 0;
+  let transcriptionCalls = 0;
+  await page.route("**/api/v1/speech/transcribe", async (route) => {
+    transcriptionCalls++;
+    expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe("RIFF");
+    await route.continue();
+  });
+  await page.route("**/api/v1/speech/synthesize", async (route) => {
+    synthesisCalls++;
+    expect(route.request().postDataJSON()).toEqual({ cue: "gmail_results" });
+    await route.continue();
+  });
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/(workflows|approvals|approve)$/.test(request.url())) calls.push(request.url());
+  });
+  await panel.getByRole("button", { name: "Record command" }).click();
+  await expect(panel.getByText("Recording…")).toBeVisible();
+  await panel.getByRole("button", { name: "Cancel recording" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-microphone-aborted", "yes");
+  await expect(panel.getByLabel("Command transcript")).toHaveValue("");
+  expect(transcriptionCalls).toBe(0);
+  await panel.getByRole("button", { name: "Record command" }).click();
+  await panel.getByRole("button", { name: "Stop recording" }).click();
+  await expect(panel.getByLabel("Command transcript")).toHaveValue("Summarize unread");
+  expect(calls).toEqual([]);
+  expect(transcriptionCalls).toBe(1);
+  await panel.getByLabel("Command transcript").fill("Find follow-ups");
+  await page.route("**/api/v1/gmail/workflows", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: "follow_ups" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await route.continue();
+  });
+  await panel.getByRole("button", { name: "Submit command" }).dblclick();
+  await expect(panel.getByText(/Backend workflow 12.5 ms/)).toBeVisible();
+  expect(calls).toHaveLength(1);
+  await panel.getByRole("button", { name: "Play response", exact: true }).click();
+  await expect(panel.getByText("Playing spoken response…")).toBeVisible();
+  expect(synthesisCalls).toBe(1);
+  await panel.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(panel.getByText("Playback paused.")).toBeVisible();
+  await panel.getByRole("button", { name: "Resume", exact: true }).click();
+  await panel.getByRole("button", { name: "Stop playback" }).click();
+  await panel.getByRole("button", { name: "Replay response" }).click();
+  await expect(panel.getByText("Playing spoken response…")).toBeVisible();
+  expect(synthesisCalls).toBe(1);
+  await panel.getByRole("button", { name: "Select for scheduling reply" }).click();
+  await panel.getByLabel("Meeting date for slots or a scheduling reply").fill("2090-03-08");
+  await panel.getByLabel("Confirm the selected date").check();
+  await panel.getByLabel("Command transcript").fill("Draft reply with available times");
+  await page.route("**/api/v1/calendar/workflows", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      action: "email_proposal", target: "example-one", day: "2090-03-08", confirm_window: true,
+    });
+    await route.continue();
+  });
+  await panel.getByRole("button", { name: "Submit command" }).click();
+  await expect(panel.getByLabel("Local scheduling reply")).toHaveValue("Would 11:00 UTC work?");
+  await panel.getByRole("button", { name: "Review scheduling reply in approvals" }).click();
+  await expect(page.getByRole("region", { name: "Workspace approvals" }).getByRole("button", { name: "Stage proposal" })).toBeVisible();
+  await panel.getByLabel("Command transcript").fill("Approve and execute");
+  await panel.getByRole("button", { name: "Submit command" }).click();
+  await expect(panel.getByRole("alert")).toContainText("supported read or proposal command");
+  expect(calls).toHaveLength(2);
+  await page.unroute("**/api/v1/gmail/workflows");
+  await page.route("**/api/v1/gmail/workflows", (route) => route.abort());
+  await panel.getByLabel("Command transcript").fill("Summarize unread");
+  await panel.getByRole("button", { name: "Submit command" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Workspace could not be reached");
+  await page.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+for (const [mode, message] of [
+  ["denied", "Allow microphone access"],
+  ["silence", "No speech was recognized"],
+  ["unsupported", "Microphone recording is unavailable"],
+  ["timeout", "Speech took too long"],
+  ["provider", "Speech could not finish"],
+] as const) {
+  test(`voice uses text fallback after ${mode}`, async ({ page }) => {
+    await mockSpeech(page, mode);
+    const panel = await connectVoiceWorkspace(page);
+    if (mode === "timeout") await page.clock.install();
+    await panel.getByRole("button", { name: "Record command" }).click();
+    if (mode === "silence" || mode === "provider") await panel.getByRole("button", { name: "Stop recording" }).click();
+    if (mode === "timeout") {
+      await expect(panel.getByText("Preparing the microphone…")).toBeVisible();
+      await page.clock.fastForward(20_001);
+    }
+    await expect(panel.getByRole("alert")).toContainText(message);
+    await panel.getByLabel("Command transcript").fill("Today's agenda");
+    await panel.getByRole("button", { name: "Submit command" }).click();
+    await expect(panel.getByText(/Backend workflow 18.2 ms/)).toBeVisible();
+    await page.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+    await expect(panel).toHaveCount(0);
+  });
+}
+
+test("live microphone smoke with a synthetic command", async ({ page }) => {
+  test.skip(process.env.OPSPILOT_LIVE_MICROPHONE !== "1", "Requires explicit opt-in and a physical microphone");
+  test.setTimeout(90_000);
+  const panel = await connectVoiceWorkspace(page);
+  await expect(panel).toBeVisible();
+  // The operator clicks Record command, grants permission, and speaks the test phrase.
+  await expect(panel.getByLabel("Command transcript")).toHaveValue(/summarize unread/i, { timeout: 60_000 });
+  await panel.getByRole("button", { name: "Submit command" }).click();
+  await expect(panel.getByText(/Gmail returned 1 matching messages/)).toBeVisible();
+  await panel.getByRole("button", { name: "Play response", exact: true }).click();
+  await expect(panel.getByText(/Synthesis start \d+ ms/)).toBeVisible();
+});
+
+test("uploads captured microphone frames using native MediaRecorder", async () => {
+  const browser = await chromium.launch({
+    channel: process.env.OPSPILOT_VOICE_TEST_CHANNEL,
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  });
+  try {
+    const page = await browser.newPage({ baseURL: testOrigin });
+    await setFixtureCookie(page, "fixture-speech", "free");
+    const panel = await connectVoiceWorkspace(page);
+    await expect(panel.getByText("Free Tier development test.")).toBeVisible();
+    await panel.getByRole("button", { name: "Record command" }).click();
+    await expect(panel.getByText("Recording…")).toBeVisible();
+    // The fake input still needs time to produce actual recorder frames.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const captured = page.waitForResponse((response) => response.url().endsWith("/speech/transcribe"));
+    await panel.getByRole("button", { name: "Stop recording" }).click();
+    const response = await captured;
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.json()).toEqual({ text: "Summarize unread" });
+    await expect(panel.getByLabel("Command transcript")).toHaveValue("Summarize unread");
+    await page.getByRole("button", { name: "Disconnect Google Workspace" }).click();
+  } finally {
+    await browser.close();
+  }
+});
 
 test("reviews the exact approval version before an explicit demo decision", async ({ page }) => {
   await setFixtureCookie(page, "fixture-approvals", "enabled");

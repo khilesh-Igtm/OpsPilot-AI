@@ -49,7 +49,11 @@ export async function proxyWorkspaceWorkflow(
       return error(upstream.status, validateError(await upstream.json()), upstream.headers.get("Retry-After"));
     }
     const result = validateResult(await upstream.json());
-    return result ? Response.json(result, { headers: authHeaders }) : error(502);
+    if (!result) return error(502);
+    const outgoing = new Headers(authHeaders);
+    const timing = upstream.headers.get("Server-Timing");
+    if (timing && /^workspace;dur=\d{1,8}(?:\.\d{1,3})?$/.test(timing)) outgoing.set("Server-Timing", timing);
+    return Response.json(result, { headers: outgoing });
   } catch {
     return error(503);
   }

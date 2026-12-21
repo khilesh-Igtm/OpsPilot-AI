@@ -3,7 +3,7 @@
 Freelancers, agency owners and small startup teams spend time on email triage, replies and scheduling. OpsPilot AI aims to reduce this work using natural language and voice. Demand remains a hypothesis. Every MVP account belongs to one person. People on the same team use independent accounts.
 ## MVP journeys
 1. Sign in and connect Google services through consent.
-2. Type a request or use browser speech recognition with editable transcript and text fallback.
+2. Type a request or record a short browser microphone command with server-side transcription, an editable transcript and text fallback.
 3. Search and summarize authorized emails and draft a reply in OpsPilot.
 4. Check calendar availability; propose a meeting.
 5. Retrieve a pending preview after reload, then approve the exact outbound email or calendar creation, reject the proposal, or cancel the run before dispatch.

@@ -5,6 +5,7 @@ import { authorizationURL, connectionStatus, notices, WORKSPACE } from "./worksp
 import { GmailPanel } from "./gmail-panel";
 import { CalendarPanel } from "./calendar-panel";
 import { ApprovalPanel, type Draft } from "./approval-panel";
+import { VoicePanel } from "./voice-panel";
 
 export function WorkspacePanel({
   csrfToken, signal, email, outcome, onSessionEnded,
@@ -171,6 +172,14 @@ export function WorkspacePanel({
                 </button>
               )
           )}
+          {!busy && connection.status === "connected" &&
+            ((connection.gmail_agent_enabled && connection.gmail_readonly) ||
+              (connection.calendar_agent_enabled && connection.calendar_events)) && (
+              <VoicePanel csrfToken={csrfToken} signal={signal} emailTarget={emailTarget}
+                onSessionEnded={onSessionEnded}
+                onStageApproval={connection.approvals_enabled ? stage : undefined}
+                writeAccess={{ gmail: connection.gmail_send, calendar: connection.calendar_write }} />
+            )}
           {connection.status !== "disconnected" && (
             <button className="mt-4 text-sm font-semibold underline disabled:opacity-50" type="button"
               disabled={busy} onClick={() => void mutate()}>

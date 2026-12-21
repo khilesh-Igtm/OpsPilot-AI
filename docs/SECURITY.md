@@ -1,4 +1,21 @@
 # Security baseline
+
+## Open orjson advisories
+
+The locked API includes `orjson` 3.13.0 through `langgraph-sdk` and `langsmith`. The Linux Python 3.12 audit reports four open advisories with no fixed release listed. The repository uses Pydantic for speech request validation and the standard-library JSON decoder for Gemini responses. The review found no direct `orjson` import in application code. Transitive call-site reachability remains unresolved.
+
+| Advisory | Published impact |
+| --- | --- |
+| [PYSEC-2026-4403 / CVE-2026-111182](https://osv.dev/vulnerability/PYSEC-2026-4403) | JSON object-key substitution during decoding |
+| [PYSEC-2026-4404 / CVE-2026-111186](https://osv.dev/vulnerability/PYSEC-2026-4404) | Heap buffer overflow during serialization |
+| [PYSEC-2026-4405 / CVE-2026-111189](https://osv.dev/vulnerability/PYSEC-2026-4405) | Use-after-free when decoding a released buffer |
+| [PYSEC-2026-4406 / CVE-2026-120506](https://osv.dev/vulnerability/PYSEC-2026-4406) | Heap buffer overflow during nested-array serialization |
+
+Track remediation through the dependency chains before a customer rollout. When a compatible fixed release or dependency replacement is available, update the lockfile, rerun the audit and regressions, and record the result. Use `uv audit --locked --python-version 3.12 --python-platform x86_64-unknown-linux-gnu` from `apps/api` to reproduce the audit. CI test results and dependency audit findings cover separate checks.
+
+## Application controls
+
+- Voice recording and playback run through authenticated, same-origin server routes. Customer hosted speech requires explicit paid approval and a dedicated key. Loopback Free Tier speech requires an operator billing check and is restricted to synthetic tests. Audio is bounded and processed in memory, and synthesis accepts only fixed outcome codes. Existing Workspace evidence and approval controls apply. [Voice ADR](adr/0025-hosted-voice.md)
 - OAuth authorization code flow with state, PKCE where supported and OIDC nonce for login; verify issuer, audience and subject. Separate identity login from integration permissions. Request minimum scopes and verify consent requirements before release.
 - Store provider refresh tokens encrypted with keys outside the database. Redact tokens and private content. Use same-origin requests and opaque, host-only HttpOnly session cookies with Secure in HTTPS environments and a SameSite policy compatible with the OIDC callback. Store a hash of the session token server-side, rotate it on login, and enforce CSRF protection on mutations.
 - Enforce authorization on every resource, tool execution and approval. Derive owner from authenticated identity, never model/user-supplied identifiers alone.

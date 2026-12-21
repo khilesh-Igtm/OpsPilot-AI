@@ -32,6 +32,43 @@ createServer(async (request, response) => {
   const json = (status, value) => {
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   };
+  if (url.pathname.startsWith("/api/v1/speech/")) {
+    if (!signedIn) return json(401, { detail: "Sign in required" });
+    if (url.pathname.endsWith("/status")) return json(200, {
+      enabled: !cookies.includes("fixture-speech=disabled"), synthetic_only: cookies.includes("fixture-speech=free"),
+    });
+    if (!canMutate) return json(403, { detail: "Forbidden" });
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    if (url.pathname.endsWith("/transcribe")) {
+      if (request.headers["content-type"] !== "audio/wav" || body.length <= 44 ||
+          body.toString("ascii", 0, 4) !== "RIFF" || body.readUInt32LE(24) !== 16000) {
+        return json(422, { detail: { code: "invalid_audio" } });
+      }
+      if (cookies.includes("fixture-speech=silence")) return json(422, { detail: { code: "no_speech" } });
+      if (cookies.includes("fixture-speech=provider")) return json(503, { detail: { code: "speech_unavailable" } });
+      response.setHeader("Server-Timing", "speech;dur=22.0");
+      return json(200, { text: "Summarize unread", secret: "synthetic-upstream-only" });
+    }
+    if (url.pathname.endsWith("/synthesize") && body.toString() === '{"cue":"gmail_results"}') {
+      const audio = Buffer.alloc(44 + 16000 * 2 * 5);
+      audio.write("RIFF");
+      audio.writeUInt32LE(audio.length - 8, 4);
+      audio.write("WAVEfmt ", 8);
+      audio.writeUInt32LE(16, 16);
+      audio.writeUInt16LE(1, 20);
+      audio.writeUInt16LE(1, 22);
+      audio.writeUInt32LE(16000, 24);
+      audio.writeUInt32LE(32000, 28);
+      audio.writeUInt16LE(2, 32);
+      audio.writeUInt16LE(16, 34);
+      audio.write("data", 36);
+      audio.writeUInt32LE(audio.length - 44, 40);
+      return response.writeHead(200, { "Content-Type": "audio/wav" }).end(audio);
+    }
+    return json(422, { detail: { code: "invalid_command" } });
+  }
   const identityHeaders = ["x-user-id", "x-forwarded-user", "x-role", "authorization"];
   if (url.pathname.startsWith("/api/auth/") && identityHeaders.some((name) => name in request.headers)) {
     return json(400, { detail: "Unexpected identity header" });
@@ -146,10 +183,15 @@ createServer(async (request, response) => {
         gmail_agent_enabled: cookies.includes("fixture-gmail=enabled"),
         calendar_agent_enabled: cookies.includes("fixture-calendar=enabled"),
         calendar_events: capabilities?.has("calendar_events") ?? false,
+        approvals_enabled: cookies.includes("fixture-approvals=enabled"),
+        gmail_send: capabilities?.has("gmail_send") ?? false,
+        calendar_write: capabilities?.has("calendar_write") ?? false,
       });
     }
     case "/api/connections/google/authorize/gmail":
     case "/api/connections/google/authorize/gmail_readonly":
+    case "/api/connections/google/authorize/gmail_send":
+    case "/api/connections/google/authorize/calendar_write":
     case "/api/connections/google/authorize/calendar_events":
     case "/api/connections/google/authorize/calendar": {
       if (!signedIn) return json(401, { detail: "Sign in required" });
@@ -176,6 +218,7 @@ createServer(async (request, response) => {
       if (!canMutate) return json(403, { detail: "Forbidden" });
       if (!workspace.get(proof)?.has("gmail_readonly")) return json(403, { detail: { code: "insufficient" } });
       if (cookies.includes("fixture-gmail-error=reconnect")) return json(409, { detail: { code: "reconnect" } });
+      response.setHeader("Server-Timing", "workspace;dur=12.5");
       return json(200, {
         items: [{
           message_id: "example-one", thread_id: "thread-one", timestamp: "2026-01-01T00:00:00Z",
@@ -189,6 +232,7 @@ createServer(async (request, response) => {
       if (!signedIn) return json(401, { detail: "Sign in required" });
       if (!canMutate) return json(403, { detail: "Forbidden" });
       if (!workspace.get(proof)?.has("calendar_events")) return json(403, { detail: { code: "insufficient" } });
+      response.setHeader("Server-Timing", "workspace;dur=18.2");
       return json(200, {
         events: [{ id: "one-event", start: "2090-03-08T10:00:00Z", end: "2090-03-08T11:00:00Z",
           title: "<img src=x> Synthetic agenda", all_day: false, blocks: true, recurring: false,

@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     auth_local_development: bool = False
     llm_provider: Literal["gemini"] = "gemini"
     demo_mode: bool = False
+    speech_provider: Literal["disabled", "gemini", "gemini-free-local"] = "disabled"
+    speech_paid_approved: bool = False
+    speech_free_tier_verified: bool = False
+    speech_gemini_api_key: SecretStr | None = None
     checkpoint_key: SecretStr | None = None
     run_retention_seconds: int = Field(default=3600, ge=120, le=86400)
     gemini_api_key: SecretStr | None = None
@@ -76,7 +80,7 @@ class Settings(BaseSettings):
     gemini_user_requests_per_minute: int = Field(default=4, ge=1, le=120)
     gemini_requests_per_minute: int = Field(default=12, ge=1, le=600)
 
-    @field_validator("gemini_api_key", "gemini_model", mode="before")
+    @field_validator("gemini_api_key", "gemini_model", "speech_gemini_api_key", mode="before")
     @classmethod
     def empty_gemini_setting(cls, value: object) -> object:
         if isinstance(value, str):
@@ -91,6 +95,47 @@ class Settings(BaseSettings):
             if not key or len(key) > 512 or any(not 33 <= ord(char) <= 126 for char in key):
                 raise ValueError("Invalid Gemini API key format")
         return value
+
+    @model_validator(mode="after")
+    def validate_speech(self) -> "Settings":
+        if self.speech_provider == "gemini-free-local":
+            origin = urlsplit(self.frontend_url)
+            if (
+                self.demo_mode
+                or not self.auth_local_development
+                or origin.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or not self.speech_free_tier_verified
+                or self.speech_paid_approved
+                or self.speech_gemini_api_key is not None
+                or self.gemini_api_key is None
+            ):
+                raise ValueError(
+                    "Local free speech requires a verified Free Tier project with billing "
+                    "disabled, loopback development, and the existing Gemini key"
+                )
+        if self.speech_provider == "gemini":
+            if (
+                self.demo_mode
+                or not self.speech_paid_approved
+                or self.speech_gemini_api_key is None
+            ):
+                raise ValueError(
+                    "Hosted speech requires explicit paid approval, a key and live mode"
+                )
+            key = self.speech_gemini_api_key.get_secret_value()
+            if not 1 <= len(key) <= 512 or any(not 33 <= ord(char) <= 126 for char in key):
+                raise ValueError("Invalid hosted speech API key format")
+            if self.speech_gemini_api_key == self.gemini_api_key:
+                raise ValueError("Hosted speech requires a key separate from text Gemini")
+        return self
+
+    @property
+    def speech_key(self) -> SecretStr | None:
+        if self.speech_provider == "gemini-free-local":
+            return self.gemini_api_key
+        if self.speech_provider == "gemini":
+            return self.speech_gemini_api_key
+        return None
 
     @model_validator(mode="after")
     def validate_gemini(self) -> "Settings":

@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
+from time import perf_counter
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
@@ -13,6 +14,10 @@ from app.api.authentication import PRIVATE
 from app.schemas.llm import FailureCode, GenerationError
 
 MAX_BODY_BYTES = 1024
+
+
+def workspace_timing(started: float) -> str:
+    return f"workspace;dur={(perf_counter() - started) * 1000:.1f}"
 
 
 def read_error(status: int, code: str, retry_after: int = 0) -> HTTPException:

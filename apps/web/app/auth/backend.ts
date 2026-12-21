@@ -20,7 +20,9 @@ export function fetchApi(path: `/api/${string}`, init: RequestInit, query?: URLS
     ...init,
     cache: "no-store",
     redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
+    signal: init.signal
+      ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)])
+      : AbortSignal.timeout(15_000),
   });
 }
 

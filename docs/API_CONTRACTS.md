@@ -1,5 +1,9 @@
 # API contracts
 
+## Workspace voice commands
+
+Voice and typed commands use the existing `POST /api/v1/gmail/workflows` and `POST /api/v1/calendar/workflows` JSON contracts. Only supported structured read or proposal actions are sent. Successful responses may include `Server-Timing: workspace;dur=<milliseconds>`. The same-origin proxy forwards only that numeric metric. Separate speech endpoints use the same-origin proxy. GET `/api/v1/speech/status` returns `{enabled, synthetic_only}` for an authenticated session. POST `/api/v1/speech/transcribe` accepts at most 480,044 bytes of mono 16 kHz PCM WAV and returns `{text}` up to 240 characters. POST `/api/v1/speech/synthesize` accepts only `{cue}` from the approved outcome set and returns bounded `audio/wav`. Both POSTs require exact Origin and session-bound CSRF. Responses use no-store and successful speech calls include a numeric `speech` timing. The voice surface cannot authorize a mutation.
+
 ## Workspace approvals
 
 - GET /api/v1/approvals lists the caller’s cards. POST /api/v1/approvals accepts one typed Gmail action, one typed Calendar action, or one of each. Each action receives independent approval within the same server-generated run.

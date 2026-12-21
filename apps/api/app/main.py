@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from app.adapters.approval_google import GoogleApprovalProvider
 from app.adapters.calendar import GoogleCalendar
 from app.adapters.checkpoint import CheckpointCipher
+from app.adapters.gemini_speech import GeminiSpeech
 from app.adapters.gmail import GoogleGmail
 from app.adapters.google_oidc import GoogleOIDC
 from app.adapters.google_workspace import GoogleWorkspace
@@ -18,6 +19,7 @@ from app.api.health import router as health_router
 from app.api.llm import router as llm_router
 from app.api.readiness import router as readiness_router
 from app.api.runs import router as runs_router
+from app.api.speech import router as speech_router
 from app.api.workspace import router as workspace_router
 from app.core.llm import configured_llm
 from app.core.logging import configure_logging
@@ -30,6 +32,7 @@ from app.services.approvals import ApprovalService
 from app.services.calendar import CalendarService
 from app.services.gmail import GmailService
 from app.services.runs import RunService
+from app.services.speech import SpeechService
 from app.services.workspace import WorkspaceCipher, WorkspaceService
 
 
@@ -78,6 +81,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.gmail = None
         app.state.calendar = None
         app.state.approvals = None
+        app.state.speech = None
+        speech_key = settings.speech_key
+        if database is not None and speech_key is not None:
+            speech_client = await resources.enter_async_context(
+                httpx2.AsyncClient(timeout=8, trust_env=False, follow_redirects=False)
+            )
+            speech = GeminiSpeech(speech_client, speech_key)
+            app.state.speech = SpeechService(speech, speech)
         if (
             database is not None
             and settings.approvals_enabled
@@ -123,3 +134,4 @@ app.include_router(workspace_router)
 app.include_router(gmail_router)
 app.include_router(calendar_router)
 app.include_router(approvals_router)
+app.include_router(speech_router)
